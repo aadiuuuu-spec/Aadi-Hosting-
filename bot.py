@@ -1,0 +1,249 @@
+import html
+import os
+import re
+import sqlite3
+import subprocess
+import uuid
+from pathlib import Path
+
+import telebot
+from telebot import types
+
+BOT_TOKEN = os.environ["BOT_TOKEN"]
+ADMIN_ID = int(os.environ["ADMIN_ID"])
+CHANNEL_URL = "https://t.me/+6yKk-KDlo1Y1ZTg5"
+OWNER_USERNAME = "@II_YUTA_II"
+DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
+UPLOAD_DIR = DATA_DIR / "uploads"
+DB_PATH = DATA_DIR / "hosting.db"
+MAX_UPLOAD_BYTES = 1_500_000
+MAX_FILES_PER_USER = 3
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
+
+
+def db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS files (
+                id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                path TEXT NOT NULL,
+                language TEXT NOT NULL,
+                container_id TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+
+def run_docker(args, timeout=25):
+    return subprocess.run(
+        ["docker", *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def owned_file(file_id, user_id):
+    with db() as conn:
+        return conn.execute(
+            "SELECT * FROM files WHERE id=? AND user_id=?",
+            (file_id, user_id),
+        ).fetchone()
+
+
+def file_keyboard(file_id):
+    kb = types.InlineKeyboardMarkup()
+    kb.row(
+        types.InlineKeyboardButton("▶ Start", callback_data=f"start:{file_id}"),
+        types.InlineKeyboardButton("■ Stop", callback_data=f"stop:{file_id}"),
+    )
+    kb.row(
+        types.InlineKeyboardButton("📄 Logs", callback_data=f"logs:{file_id}"),
+        types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
+    )
+    return kb
+
+
+@bot.message_handler(commands=["start", "help"])
+def start(message):
+    kb = types.InlineKeyboardMarkup()
+    kb.add(types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL))
+    kb.add(types.InlineKeyboardButton("👨‍💻 Owner", url="https://t.me/II_YUTA_II"))
+    bot.reply_to(
+        message,
+        " <b>Aadi Hosting</b>\n\n"
+        "Upload one <code>.py</code> or <code>.js</code> file to host it.\n"
+        "<code>/files</code> — manage your files\n"
+        "<code>/help</code> — show this message\n\n"
+        "Each script runs in a restricted, network-disabled Docker container. "
+        "Only standard-library scripts are supported in this MVP.",
+        reply_markup=kb,
+    )
+
+
+@bot.message_handler(commands=["files"])
+def list_files(message):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, filename FROM files WHERE user_id=? ORDER BY created_at DESC",
+            (message.from_user.id,),
+        ).fetchall()
+    if not rows:
+        bot.reply_to(message, "You have no uploaded files yet.")
+        return
+    for row in rows:
+        bot.send_message(
+            message.chat.id,
+            f"📁 <b>{html.escape(row['filename'])}</b>",
+            reply_markup=file_keyboard(row["id"]),
+        )
+
+
+@bot.message_handler(content_types=["document"])
+def upload(message):
+    doc = message.document
+    filename = Path(doc.file_name or "upload").name
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".py", ".js"}:
+        bot.reply_to(message, "Only .py and .js files are supported right now.")
+        return
+    if doc.file_size is None or doc.file_size > MAX_UPLOAD_BYTES:
+        bot.reply_to(message, "File too large. Maximum upload size is 1.5 MB.")
+        return
+
+    user_id = message.from_user.id
+    with db() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
+        ).fetchone()[0]
+    if count >= MAX_FILES_PER_USER:
+        bot.reply_to(message, f"File limit reached ({MAX_FILES_PER_USER}). Delete one first.")
+        return
+
+    try:
+        info = bot.get_file(doc.file_id)
+        data = bot.download_file(info.file_path)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise ValueError("File exceeds upload limit.")
+        file_id = uuid.uuid4().hex[:12]
+        safe_ext = ".py" if suffix == ".py" else ".js"
+        target = (UPLOAD_DIR / f"{file_id}{safe_ext}").resolve()
+        if UPLOAD_DIR not in target.parents:
+            raise ValueError("Invalid file path.")
+        target.write_bytes(data)
+        language = "python" if suffix == ".py" else "javascript"
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO files (id,user_id,filename,path,language) VALUES (?,?,?,?,?)",
+                (file_id, user_id, filename, str(target), language),
+            )
+        bot.reply_to(
+            message,
+            f"✅ Uploaded <b>{html.escape(filename)}</b>",
+            reply_markup=file_keyboard(file_id),
+        )
+    except Exception as exc:
+        bot.reply_to(message, f"Upload failed: <code>{html.escape(str(exc)[:250])}</code>")
+
+
+@bot.callback_query_handler(func=lambda call: True)
+def manage_file(call):
+    try:
+        action, file_id = call.data.split(":", 1)
+    except ValueError:
+        bot.answer_callback_query(call.id, "Invalid action.")
+        return
+
+    row = owned_file(file_id, call.from_user.id)
+    if not row:
+        bot.answer_callback_query(call.id, "File not found or not yours.", show_alert=True)
+        return
+
+    container_name = f"aadi-host-{row['id']}"
+    path = Path(row["path"]).resolve()
+    if not path.is_file() or UPLOAD_DIR not in path.parents:
+        bot.answer_callback_query(call.id, "Stored file is unavailable.", show_alert=True)
+        return
+
+    try:
+        if action == "start":
+            image, command = (
+                ("python:3.12-alpine", ["python", "-I", f"/app/{path.name}"])
+                if row["language"] == "python"
+                else ("node:22-alpine", ["node", f"/app/{path.name}"])
+            )
+            existing = run_docker(["inspect", "-f", "{{.State.Running}}", container_name])
+            if existing.returncode == 0 and existing.stdout.strip() == "true":
+                bot.answer_callback_query(call.id, "Already running.")
+                return
+            run_docker(["rm", "-f", container_name])
+            args = [
+                "run", "-d", "--name", container_name,
+                "--network", "none",
+                "--memory", "192m", "--memory-swap", "192m",
+                "--cpus", "0.50", "--pids-limit", "48",
+                "--read-only", "--user", "10001:10001",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+                "-v", f"{path}:/app/{path.name}:ro",
+                image, *command,
+            ]
+            result = run_docker(args, timeout=90)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr[-1200:] or "Docker start failed.")
+            with db() as conn:
+                conn.execute("UPDATE files SET container_id=? WHERE id=?", (container_name, file_id))
+            bot.answer_callback_query(call.id, "Container started.")
+            bot.send_message(call.message.chat.id, f"▶ Started <b>{html.escape(row['filename'])}</b>")
+        elif action == "stop":
+            result = run_docker(["rm", "-f", container_name])
+            if result.returncode not in (0, 1):
+                raise RuntimeError(result.stderr[-500:])
+            bot.answer_callback_query(call.id, "Stopped.")
+            bot.send_message(call.message.chat.id, "■ Container stopped.")
+        elif action == "logs":
+            result = run_docker(["logs", "--tail", "25", container_name])
+            output = (result.stdout + result.stderr).strip() or "No logs available."
+            bot.answer_callback_query(call.id, "Logs fetched.")
+            bot.send_message(call.message.chat.id, f"<pre>{html.escape(output[-3500:])}</pre>")
+        elif action == "delete":
+            run_docker(["rm", "-f", container_name])
+            with db() as conn:
+                conn.execute("DELETE FROM files WHERE id=? AND user_id=?", (file_id, call.from_user.id))
+            path.unlink(missing_ok=True)
+            bot.answer_callback_query(call.id, "Deleted.")
+            bot.send_message(call.message.chat.id, "🗑 File deleted.")
+        else:
+            bot.answer_callback_query(call.id, "Unknown action.")
+    except Exception as exc:
+        bot.answer_callback_query(call.id, "Action failed.", show_alert=True)
+        bot.send_message(call.message.chat.id, f"Error: <code>{html.escape(str(exc)[:900])}</code>")
+
+
+@bot.message_handler(commands=["admin"])
+def admin(message):
+    if message.from_user.id != ADMIN_ID:
+        bot.reply_to(message, "Not authorized.")
+        return
+    with db() as conn:
+        users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+        files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+    bot.reply_to(message, f"<b>Admin stats</b>\nUsers with files: {users}\nFiles: {files}")
+
+
+if __name__ == "__main__":
+    init_db()
+    print("Aadi Hosting bot started.")
+    bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
