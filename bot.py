@@ -204,7 +204,8 @@ def manage_file(call):
                 "--cpus", "0.50", "--pids-limit", "48",
                 "--read-only", "--user", "10001:10001",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+                "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
+                "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
                 "-v", f"{path}:/app/{path.name}:ro",
                 image, *command,
             ]
