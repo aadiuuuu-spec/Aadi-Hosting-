@@ -44,6 +44,18 @@ Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or
 
    `python bot.py`
 
+### Run continuously with systemd
+
+1. Copy the repository to `/opt/aadi-hosting`.
+2. Create a dedicated Linux service account and grant it Docker access. **Membership in the Docker group is effectively root-level access.** Use a dedicated VPS and do not grant this account access to unrelated sensitive files.
+3. Copy `deploy/aadi-hosting.service` to `/etc/systemd/system/aadi-hosting.service`.
+4. Create `/etc/aadi-hosting.env` with `BOT_TOKEN`, `ADMIN_ID`, and `DATA_DIR=/opt/aadi-hosting/data`. Set permissions to `600` and ownership to the service account.
+5. Create the data directory and give it to the service account.
+6. Create the virtual environment in `/opt/aadi-hosting/.venv`, install requirements, then run `sudo systemctl daemon-reload && sudo systemctl enable --now aadi-hosting`.
+7. Check status and logs with `sudo systemctl status aadi-hosting` and `sudo journalctl -u aadi-hosting -f`.
+
+Do not put real bot tokens in GitHub, README files, screenshots, or chat messages.
+
 The account running the bot must have permission to access the Docker daemon. **Docker daemon access is effectively host-admin access**; run this controller only on a dedicated VPS you control, never on a shared machine.
 
 ## Runtime security notes
