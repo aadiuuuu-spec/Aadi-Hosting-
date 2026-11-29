@@ -1,0 +1,29 @@
+[Unit]
+Description=Aadi Hosting Telegram Bot
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=aadi-hosting
+Group=docker
+WorkingDirectory=/opt/aadi-hosting
+EnvironmentFile=/etc/aadi-hosting.env
+ExecStart=/opt/aadi-hosting/.venv/bin/python /opt/aadi-hosting/bot.py
+Restart=always
+RestartSec=5
+UMask=0077
+
+# Keep the controller's writable area limited to its own data directory.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/opt/aadi-hosting/data
+
+[Install]
+WantedBy=multi-user.target
