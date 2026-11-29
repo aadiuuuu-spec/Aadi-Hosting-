@@ -1,2 +1,61 @@
-# Aadi-Hosting-
-Professional 24/7 Telegram Python &amp; JavaScript Hosting Bot
+# Aadi Hosting
+
+A Telegram-based Python and JavaScript script manager.
+
+**Owner:** [@II_YUTA_II](https://t.me/II_YUTA_II)  
+**Updates channel:** [Join channel](https://t.me/+6yKk-KDlo1Y1ZTg5)
+
+## MVP features
+
+- Upload individual `.py` and `.js` files (1.5 MB maximum)
+- Per-user file ownership checks and a three-file limit
+- Start, stop, view recent logs, and delete
+- CPU, memory, process-count, read-only filesystem, and no-network restrictions for each script
+- SQLite metadata storage
+- Bot token and admin ID supplied through environment variables
+
+ZIP uploads, dependency installation, billing, subscriptions, broadcasts, and web dashboards are not included in this first version.
+
+## Requirements
+
+- A Linux VPS with Docker Engine installed and running
+- Python 3.12+
+- A Telegram bot token
+- Your numeric Telegram user ID
+
+Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or dedicated server.
+
+## Setup
+
+1. Clone this repository.
+2. Create a virtual environment and install dependencies:
+
+   `python -m venv .venv`  
+   `source .venv/bin/activate`  
+   `pip install -r requirements.txt`
+
+3. Copy `.env.example` to `.env` and fill in `BOT_TOKEN` and `ADMIN_ID`.
+4. Export the variables (or load them with your process manager):
+
+   `export BOT_TOKEN="your-token"`  
+   `export ADMIN_ID="your-numeric-telegram-id"`
+
+5. Start the bot:
+
+   `python bot.py`
+
+The account running the bot must have permission to access the Docker daemon. **Docker daemon access is effectively host-admin access**; run this controller only on a dedicated VPS you control, never on a shared machine.
+
+## Runtime security notes
+
+Uploaded programs are untrusted. The MVP runs them in separate Docker containers with networking disabled, resource limits, a read-only root filesystem, a non-root UID, dropped Linux capabilities, and no-new-privileges. The bot controller itself is trusted and must be protected.
+
+This is a baseline, not a perfect sandbox. For public multi-user hosting, use a separate worker host/VM, stronger isolation (for example, microVMs), disk quotas, audit logs, rate limits, and operational monitoring. Do not expose Docker socket access to uploaded workloads.
+
+## Current limitations
+
+- Only standalone Python and JavaScript files are accepted.
+- No third-party package installation is provided.
+- No persistent writable user storage is mounted into workloads.
+- Container images must be available to Docker on first launch.
+- This MVP is not production-ready for untrusted public traffic.
