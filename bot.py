@@ -1,9 +1,9 @@
 import html
 import os
-import re
 import sqlite3
 import subprocess
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import telebot
@@ -24,10 +24,18 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
 
+@contextmanager
 def db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db():
