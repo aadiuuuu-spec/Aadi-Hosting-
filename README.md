@@ -2,7 +2,7 @@
 
 A Telegram-based Python and JavaScript script manager.
 
-**Owner:** [@II_YUTA_II](https://t.me/II_YUTA_II)  
+**Owner:** [@Chocopie_paglu](https://t.me/Chocopie_paglu)  
 **Updates channel:** [Join channel](https://t.me/+6yKk-KDlo1Y1ZTg5)
 
 ## MVP features
