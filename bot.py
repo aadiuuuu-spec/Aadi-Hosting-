@@ -88,7 +88,8 @@ def file_keyboard(file_id):
 @bot.message_handler(commands=["start", "help"])
 def start(message):
     kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL))\n    kb.add(types.InlineKeyboardButton("💬 Support Group", url=SUPPORT_URL))
+    kb.add(types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL))
+    kb.add(types.InlineKeyboardButton("💬 Support Group", url=SUPPORT_URL))
     kb.add(types.InlineKeyboardButton("👨‍💻 Owner", url="https://t.me/II_YUTA_II"))
     bot.reply_to(
         message,
