@@ -11,7 +11,7 @@ from telebot import types
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
-CHANNEL_URL = "https://t.me/+6yKk-KDlo1Y1ZTg5"
+CHANNEL_URL = "https://t.me/+6yKk-KDlo1Y1ZTg5"\nSUPPORT_URL = "https://t.me/Aadixbots"
 OWNER_USERNAME = "@II_YUTA_II"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
@@ -87,7 +87,7 @@ def file_keyboard(file_id):
 @bot.message_handler(commands=["start", "help"])
 def start(message):
     kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL))
+    kb.add(types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL))\n    kb.add(types.InlineKeyboardButton("💬 Support Group", url=SUPPORT_URL))
     kb.add(types.InlineKeyboardButton("👨‍💻 Owner", url="https://t.me/II_YUTA_II"))
     bot.reply_to(
         message,
