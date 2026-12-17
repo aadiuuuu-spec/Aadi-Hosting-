@@ -3,7 +3,7 @@
 A Telegram-based Python and JavaScript script manager.
 
 **Owner:** [@Chocopie_paglu](https://t.me/Chocopie_paglu)  
-**Updates channel:** [Join channel](https://t.me/+6yKk-KDlo1Y1ZTg5)
+**Updates channel:** [Join channel](https://t.me/+6yKk-KDlo1Y1ZTg5)  \n**Support group:** [Aadi X Bots](https://t.me/Aadixbots)
 
 ## MVP features
 
