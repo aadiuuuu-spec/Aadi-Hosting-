@@ -11,7 +11,8 @@ from telebot import types
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
-CHANNEL_URL = "https://t.me/+6yKk-KDlo1Y1ZTg5"\nSUPPORT_URL = "https://t.me/Aadixbots"
+CHANNEL_URL = "https://t.me/+6yKk-KDlo1Y1ZTg5"
+SUPPORT_URL = "https://t.me/Aadixbots"
 OWNER_USERNAME = "@II_YUTA_II"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
