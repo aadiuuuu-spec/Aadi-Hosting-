@@ -457,6 +457,7 @@ def manage_file(call):
                 shutil.rmtree(project_root, ignore_errors=True)
             else:
                 path.unlink(missing_ok=True)
+            shutil.rmtree(DATA_DIR / "dependencies" / file_id, ignore_errors=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
         else:
             bot.send_message(call.message.chat.id, "Unknown action.")
