@@ -159,6 +159,16 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
         if total > MAX_DEPENDENCY_BYTES:
             raise RuntimeError("Installed dependencies exceed the 200 MB project limit.")
 
+        if language == "javascript":
+            # Docker needs an existing target beneath the read-only /app bind
+            # before the separate dependency mount can be attached.
+            node_mountpoint = project_root / "node_modules"
+            if node_mountpoint.is_symlink():
+                raise RuntimeError("Project node_modules path must not be a symlink.")
+            if node_mountpoint.exists() and (not node_mountpoint.is_dir() or any(node_mountpoint.iterdir())):
+                raise RuntimeError("Project node_modules must be absent or empty before dependency installation.")
+            node_mountpoint.mkdir(exist_ok=True)
+
         if final_dir.exists():
             shutil.rmtree(final_dir)
         stage_dir.rename(final_dir)
