@@ -187,7 +187,7 @@ def start(message):
     display_name = html.escape(user.first_name or "there")
     username = f"@{html.escape(user.username)}" if user.username else "Not set"
     mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
-    role = "👑 Owner" if user_id == ADMIN_ID else "🆓 User"
+    role = "👑 Owner" if user_id == ADMIN_ID else ("🛡️ Admin" if getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id) else "🆓 User")
 
     with db() as conn:
         project_count = conn.execute(
@@ -336,8 +336,11 @@ def manage_file(call):
         return
 
     row = owned_file(file_id, call.from_user.id)
+    if not row and getattr(bot, "_aadi_host_is_admin", lambda uid: False)(call.from_user.id):
+        with db() as conn:
+            row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
     if not row:
-        bot.answer_callback_query(call.id, "File not found or not yours.", show_alert=True)
+        bot.answer_callback_query(call.id, "File not found or you do not have permission.", show_alert=True)
         return
 
     container_name = f"aadi-host-{row['id']}"
