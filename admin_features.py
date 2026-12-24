@@ -495,6 +495,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         bot.reply_to(message, f"■ Stop-all complete\nStopped: {stopped}\nFailed: {failed}")
 
     bot._aadi_host_check_membership = member_of_required_channels
+    bot._aadi_host_join_keyboard = join_keyboard
 
     # Expose shared policy checks to the main upload handler.
     bot._aadi_host_is_locked = locked
