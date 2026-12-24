@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from admin_features import register_admin_features
+from admin_features import parse_decision_callback, register_admin_features
 
 
 class FakeBot:
@@ -48,6 +48,30 @@ class AdminCallbackRoutingTests(unittest.TestCase):
 
             self.assertFalse(callback_filter(type("Call", (), {"data": "unknown:action"})()))
             self.assertFalse(callback_filter(type("Call", (), {"data": None})()))
+
+
+class AdminDecisionPayloadTests(unittest.TestCase):
+    def test_accepts_only_expected_yes_no_actions_with_opaque_ids(self):
+        self.assertEqual(
+            parse_decision_callback("approval:yes:0123456789ab", "approval"),
+            ("yes", "0123456789ab"),
+        )
+        self.assertEqual(
+            parse_decision_callback("depapproval:no:abcdef012345", "depapproval"),
+            ("no", "abcdef012345"),
+        )
+
+    def test_rejects_unknown_decisions_malformed_ids_and_wrong_actions(self):
+        for data, action in (
+            ("approval:maybe:0123456789ab", "approval"),
+            ("approval:yes:not-an-id", "approval"),
+            ("depapproval:yes:0123456789ab", "approval"),
+            ("approval:yes", "approval"),
+            (None, "approval"),
+            ("broadcast:yes:0123456789ab", "approval"),
+        ):
+            with self.subTest(data=data, action=action):
+                self.assertIsNone(parse_decision_callback(data, action))
 
 
 if __name__ == "__main__":
