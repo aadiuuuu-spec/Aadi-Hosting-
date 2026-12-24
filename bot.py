@@ -1,5 +1,10 @@
 import html
 import os
+import io
+import shutil
+import stat
+import zipfile
+from pathlib import PurePosixPath
 import sqlite3
 import subprocess
 import threading
@@ -18,7 +23,10 @@ OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "hosting.db"
-MAX_UPLOAD_BYTES = 1_500_000
+MAX_UPLOAD_BYTES = 20_000_000
+MAX_PROJECT_FILES = 100
+MAX_PROJECT_UNPACKED_BYTES = 10_000_000
+MAX_PROJECT_FILE_BYTES = 2_000_000
 MAX_FILES_PER_USER = 3
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -83,6 +91,60 @@ def ensure_image(image):
         if pulled.returncode != 0:
             detail = (pulled.stderr or pulled.stdout).strip()
             raise RuntimeError(f"Could not prepare runtime image: {detail[-900:]}")
+
+
+def extract_zip_project(data, request_id):
+    """Safely extract a small ZIP project into an isolated per-project directory."""
+    project_dir = (UPLOAD_DIR / request_id).resolve()
+    if UPLOAD_DIR not in project_dir.parents:
+        raise ValueError("Invalid project directory.")
+    project_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = [info for info in archive.infolist() if not info.is_dir()]
+            if not entries or len(entries) > MAX_PROJECT_FILES:
+                raise ValueError("ZIP must contain 1–100 files.")
+            total_size = 0
+            extracted = []
+            for info in entries:
+                normalized = info.filename.replace("\\", "/")
+                member = PurePosixPath(normalized)
+                if member.is_absolute() or not member.parts or any(part in ("", ".", "..") for part in member.parts):
+                    raise ValueError("ZIP contains an unsafe file path.")
+                if ":" in member.parts[0] or info.flag_bits & 0x1:
+                    raise ValueError("ZIP contains an unsupported path or encrypted file.")
+                mode = info.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise ValueError("ZIP symlinks are not allowed.")
+                if info.file_size > MAX_PROJECT_FILE_BYTES:
+                    raise ValueError("A ZIP file exceeds the 2 MB per-file limit.")
+                total_size += info.file_size
+                if total_size > MAX_PROJECT_UNPACKED_BYTES:
+                    raise ValueError("ZIP expands beyond the 10 MB project limit.")
+                if info.file_size and (not info.compress_size or info.file_size / info.compress_size > 100):
+                    raise ValueError("ZIP compression ratio is too high.")
+                destination = (project_dir.joinpath(*member.parts)).resolve()
+                if project_dir not in destination.parents:
+                    raise ValueError("ZIP path escapes the project directory.")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info, "r") as source:
+                    content = source.read(MAX_PROJECT_FILE_BYTES + 1)
+                if len(content) != info.file_size or len(content) > MAX_PROJECT_FILE_BYTES:
+                    raise ValueError("ZIP entry size does not match its directory record.")
+                destination.write_bytes(content)
+                extracted.append(destination)
+        candidates = [p for p in extracted if p.suffix.lower() in {".py", ".js"}]
+        preferred = [p for p in candidates if p.name.lower() in {"main.py", "app.py", "bot.py", "index.js", "server.js"}]
+        if len(preferred) == 1:
+            main_file = preferred[0]
+        elif len(candidates) == 1:
+            main_file = candidates[0]
+        else:
+            raise ValueError("ZIP must contain one clear entry point: main.py, app.py, bot.py, index.js, server.js, or exactly one script.")
+        return main_file, ("python" if main_file.suffix.lower() == ".py" else "javascript")
+    except Exception:
+        shutil.rmtree(project_dir, ignore_errors=True)
+        raise
 
 
 def owned_file(file_id, user_id):
@@ -181,8 +243,8 @@ def upload(message):
     doc = message.document
     filename = Path(doc.file_name or "upload").name
     suffix = Path(filename).suffix.lower()
-    if suffix not in {".py", ".js"}:
-        bot.reply_to(message, "Only .py and .js files are supported right now. ZIP projects are not enabled until archive validation is added.")
+    if suffix not in {".py", ".js", ".zip"}:
+        bot.reply_to(message, "Send a .py, .js, or validated .zip project.")
         return
     if doc.file_size is None or doc.file_size > MAX_UPLOAD_BYTES:
         bot.reply_to(message, "File too large. Maximum upload size is 1.5 MB.")
@@ -212,12 +274,17 @@ def upload(message):
         if len(data) > MAX_UPLOAD_BYTES:
             raise ValueError("File exceeds upload limit.")
         request_id = uuid.uuid4().hex[:12]
-        safe_ext = ".py" if suffix == ".py" else ".js"
-        target = (UPLOAD_DIR / f"{request_id}{safe_ext}").resolve()
-        if UPLOAD_DIR not in target.parents:
-            raise ValueError("Invalid file path.")
-        target.write_bytes(data)
-        language = "python" if suffix == ".py" else "javascript"
+        if suffix == ".zip":
+            target, language = extract_zip_project(data, request_id)
+        else:
+            project_dir = (UPLOAD_DIR / request_id).resolve()
+            if UPLOAD_DIR not in project_dir.parents:
+                raise ValueError("Invalid project directory.")
+            project_dir.mkdir(parents=True, exist_ok=False)
+            safe_ext = ".py" if suffix == ".py" else ".js"
+            target = project_dir / f"main{safe_ext}"
+            target.write_bytes(data)
+            language = "python" if suffix == ".py" else "javascript"
         with db() as conn:
             conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
             conn.execute(
@@ -297,7 +364,7 @@ def manage_file(call):
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
                 "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-                "-v", f"{path}:/app/{path.name}:ro",
+                "-v", f"{path.parent}:/app:ro",
                 image, *command,
             ]
             result = run_docker(args, timeout=90)
@@ -323,7 +390,10 @@ def manage_file(call):
             run_docker(["rm", "-f", container_name])
             with db() as conn:
                 conn.execute("DELETE FROM files WHERE id=? AND user_id=?", (file_id, call.from_user.id))
-            path.unlink(missing_ok=True)
+            if path.parent != UPLOAD_DIR and UPLOAD_DIR in path.parents:
+                shutil.rmtree(path.parent, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
         else:
             bot.send_message(call.message.chat.id, "Unknown action.")
