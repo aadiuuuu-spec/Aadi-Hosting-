@@ -89,6 +89,7 @@ Available user commands:
 
 Owner-only commands:
 - `/adminpanel`, `/pending`, `/usermanagement` — review queue and account overview
+- `/addadmin USER_ID`, `/removeadmin USER_ID`, `/admins` — manage admin roles
 - `/ban USER_ID`, `/unban USER_ID` — account restrictions
 - `/setlimit USER_ID COUNT` — custom project quota
 - `/addsubscription USER_ID DAYS`, `/removesubscription USER_ID`, `/checksubscription USER_ID`
