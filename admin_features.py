@@ -615,7 +615,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 project_root = project_root.parent
             entry_path = path.name if project_root == root else path.relative_to(project_root).as_posix()
             container_entry = f"/app/{entry_path}"
-            image, command = (("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys;sys.path.insert(0,'/app');runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
+            image, command = (("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys;sys.path[:0]=['/deps','/app'];runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
                               if row["language"] == "python"
                               else ("node:22-alpine", ["node", container_entry]))
             try:
@@ -632,6 +632,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=15)
                 mount = (["-v", f"{path}:/app/{path.name}:ro"] if project_root == root
                          else ["-v", f"{project_root}:/app:ro"])
+                dependency_dir = Path(upload_dir).resolve().parent / "dependencies" / row["id"]
+                if dependency_dir.is_dir() and row["language"] == "python":
+                    mount += ["-v", f"{dependency_dir}:/deps:ro"]
+                elif (dependency_dir / "node_modules").is_dir() and row["language"] == "javascript":
+                    mount += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
                 args = ["docker", "run", "-d", "--name", name, "--network", os.getenv("HOSTING_NETWORK", "bridge"),
                         "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
                         "--pids-limit", "48", "--read-only", "--user", "10001:10001",
