@@ -180,44 +180,68 @@ def upload(message):
     filename = Path(doc.file_name or "upload").name
     suffix = Path(filename).suffix.lower()
     if suffix not in {".py", ".js"}:
-        bot.reply_to(message, "Only .py and .js files are supported right now.")
+        bot.reply_to(message, "Only .py and .js files are supported right now. ZIP projects are not enabled until archive validation is added.")
         return
     if doc.file_size is None or doc.file_size > MAX_UPLOAD_BYTES:
         bot.reply_to(message, "File too large. Maximum upload size is 1.5 MB.")
         return
 
     user_id = message.from_user.id
-    with db() as conn:
-        count = conn.execute(
-            "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
-        ).fetchone()[0]
-    if count >= MAX_FILES_PER_USER:
-        bot.reply_to(message, f"File limit reached ({MAX_FILES_PER_USER}). Delete one first.")
+    if getattr(bot, "_aadi_host_is_locked", lambda: False)() and user_id != ADMIN_ID:
+        bot.reply_to(message, "🔒 Hosting is temporarily locked by the owner.")
+        return
+    limit = getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id)
+    if limit <= 0 and user_id != ADMIN_ID:
+        bot.reply_to(message, "⛔ Your account is restricted. Contact the owner.")
         return
 
+    with db() as conn:
+        approved = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)).fetchone()[0]
+        pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)).fetchone()[0]
+    if approved + pending >= limit and user_id != ADMIN_ID:
+        bot.reply_to(message, f"Project limit reached ({limit}), including pending reviews. Delete a project or contact the owner.")
+        return
+
+    target = None
+    request_id = None
     try:
         info = bot.get_file(doc.file_id)
         data = bot.download_file(info.file_path)
         if len(data) > MAX_UPLOAD_BYTES:
             raise ValueError("File exceeds upload limit.")
-        file_id = uuid.uuid4().hex[:12]
+        request_id = uuid.uuid4().hex[:12]
         safe_ext = ".py" if suffix == ".py" else ".js"
-        target = (UPLOAD_DIR / f"{file_id}{safe_ext}").resolve()
+        target = (UPLOAD_DIR / f"{request_id}{safe_ext}").resolve()
         if UPLOAD_DIR not in target.parents:
             raise ValueError("Invalid file path.")
         target.write_bytes(data)
         language = "python" if suffix == ".py" else "javascript"
         with db() as conn:
             conn.execute(
-                "INSERT INTO files (id,user_id,filename,path,language) VALUES (?,?,?,?,?)",
-                (file_id, user_id, filename, str(target), language),
+                "INSERT INTO pending_uploads (id,user_id,chat_id,filename,path,language) VALUES (?,?,?,?,?,?)",
+                (request_id, user_id, message.chat.id, filename, str(target), language),
             )
-        bot.reply_to(
-            message,
-            f"✅ Uploaded <b>{html.escape(filename)}</b>",
-            reply_markup=file_keyboard(file_id),
+        review = types.InlineKeyboardMarkup()
+        review.row(
+            types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{request_id}"),
+            types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{request_id}"),
         )
+        bot.send_message(
+            ADMIN_ID,
+            f"🕓 <b>New hosting approval request</b>
+File: <code>{html.escape(filename)}</code>
+User: <code>{user_id}</code>
+Language: {language}
+Request: <code>{request_id}</code>",
+            reply_markup=review,
+        )
+        bot.reply_to(message, "🕓 Upload received and sent to the owner for approval. You will be notified after review.")
     except Exception as exc:
+        if target is not None:
+            target.unlink(missing_ok=True)
+        if request_id:
+            with db() as conn:
+                conn.execute("DELETE FROM pending_uploads WHERE id=?", (request_id,))
         bot.reply_to(message, f"Upload failed: <code>{html.escape(str(exc)[:250])}</code>")
 
 
