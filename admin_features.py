@@ -248,7 +248,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             kb = types.InlineKeyboardMarkup()
             kb.row(types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{row['id']}"),
                    types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
-            bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
+            bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['project_name'] or row['filename'])}</code>\nSource: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
 
     @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:")))
     def admin_callbacks(call):
@@ -380,8 +380,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     if row["user_id"] != admin_id and current >= user_limit(row["user_id"]):
                         bot.answer_callback_query(call.id, "User quota reached; increase limit first.", show_alert=True)
                         return
-                    conn.execute("INSERT INTO files(id,user_id,filename,path,language) VALUES(?,?,?,?,?)",
-                                 (row["id"], row["user_id"], row["filename"], row["path"], row["language"]))
+                    conn.execute(
+                        "INSERT INTO files(id,user_id,filename,path,language,project_name,source_filename) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (row["id"], row["user_id"], row["filename"], row["path"], row["language"],
+                         row["project_name"] or row["filename"], row["source_filename"] or row["filename"]),
+                    )
                     text = "✅ Your upload was approved. Use /files to manage it."
                     action = "approve_upload"
                 else:
@@ -404,41 +408,59 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 pass
             bot.answer_callback_query(call.id, "Upload decision saved. Checking dependencies…")
 
-            # Upload approval also authorizes an automatic manifest-based dependency
-            # build. No manifest means no package installation is attempted.
+            # Approval authorizes dependency setup. Existing manifests are preferred;
+            # otherwise imports are discovered statically and built only in the disposable
+            # dependency container (never in the controller's Python/npm environment).
             if decision == "yes":
                 approved_path = Path(row["path"]).resolve()
                 upload_root = Path(upload_dir).resolve()
                 project_root = approved_path.parent
                 while project_root.parent != upload_root and upload_root in project_root.parents:
                     project_root = project_root.parent
-                from dependency_manager import has_dependency_manifest
-                if has_dependency_manifest(project_root, row["language"]):
-                    progress = None
-                    try:
-                        progress = bot.send_message(
-                            row["chat_id"],
-                            "📦 Upload approved. Dependency manifest detected; installing packages automatically…",
+                try:
+                    from dependency_manager import has_dependency_manifest, install_project_dependencies
+                    from project_workflows import (
+                        detect_javascript_packages, detect_python_import_packages,
+                        persist_detected_manifest,
+                    )
+                    manifest_present = has_dependency_manifest(project_root, row["language"])
+                    packages = ()
+                    if not manifest_present:
+                        packages = (
+                            detect_python_import_packages(project_root)
+                            if row["language"] == "python"
+                            else detect_javascript_packages(project_root)
                         )
-                        from dependency_manager import install_project_dependencies
+                        if packages:
+                            persist_detected_manifest(project_root, row["language"], packages)
+                    if manifest_present or packages:
+                        bot.send_message(
+                            row["chat_id"],
+                            "📦 Upload approved. Building project dependencies in an isolated builder…",
+                        )
                         result = install_project_dependencies(
                             row["id"], approved_path, row["language"], Path(upload_dir).parent,
-                            packages=(), project_root=project_root,
+                            packages=packages, project_root=project_root,
                         )
                         bot.send_message(
                             row["chat_id"],
-                            "✅ Automatic dependency installation completed. Use /files to start or restart the project.\n"
+                            "✅ Dependency setup completed. Use /files to start or restart the project.\n"
                             f"<pre>{html.escape(result[-1800:])}</pre>",
                         )
                         audit(call.from_user.id, "auto_install_dependencies", row["id"])
-                    except Exception as exc:
+                    else:
                         bot.send_message(
                             row["chat_id"],
-                            "⚠️ Upload approved, but automatic dependency installation failed. "
-                            "You can fix the manifest and use /manualinstall again.\n"
-                            f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
+                            "✅ Upload approved. No dependency manifest or third-party imports were detected.",
                         )
-                        audit(call.from_user.id, "auto_install_failed", row["id"])
+                except Exception as exc:
+                    bot.send_message(
+                        row["chat_id"],
+                        "⚠️ Upload approved, but automatic dependency setup failed. "
+                        "Fix the project manifest or use /manualinstall to request packages.\n"
+                        f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
+                    )
+                    audit(call.from_user.id, "auto_install_failed", row["id"])
             try:
                 bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
             except Exception:
