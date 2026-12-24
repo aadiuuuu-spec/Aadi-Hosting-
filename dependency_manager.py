@@ -8,8 +8,8 @@ from pathlib import Path
 
 MAX_MANUAL_PACKAGES = 20
 MAX_DEPENDENCY_BYTES = 200 * 1024 * 1024
-PACKAGE_SPEC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*(?:[<>=!~]{1,2}[A-Za-z0-9.*+!_-]+)?$")
-NPM_SPEC = re.compile(r"^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+(?:@[A-Za-z0-9.*+_-]+)?$")
+PACKAGE_SPEC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*(?:\\[[A-Za-z0-9._,-]+\\])?(?:[<>=!~]{1,2}[A-Za-z0-9.*+!_-]+)?$")
+NPM_SPEC = re.compile(r"^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+(?:@[A-Za-z0-9.*+_~^!=-]+)?$")
 
 
 def validate_packages(language, packages):
@@ -63,8 +63,7 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
     dependency_root.mkdir(parents=True, exist_ok=True)
     final_dir = dependency_root / str(project_id)
     stage_dir = dependency_root / f".{project_id}.{uuid.uuid4().hex}.staging"
-    stage_dir.mkdir(mode=0o777)
-    os.chmod(stage_dir, 0o777)
+    stage_dir.mkdir(mode=0o700)
 
     if language == "python":
         image = "python:3.12-alpine"
@@ -109,7 +108,7 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
             "--network", "bridge",
             "--memory", "512m", "--memory-swap", "512m",
             "--cpus", "1.0", "--pids-limit", "128",
-            "--read-only", "--user", "10001:10001",
+            "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--log-driver", "local", "--log-opt", "max-size=2m", "--log-opt", "max-file=1",
             "--tmpfs", "/tmp:rw,nosuid,size=128m",
@@ -126,6 +125,13 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
         total = _size_bytes(stage_dir)
         if total > MAX_DEPENDENCY_BYTES:
             raise RuntimeError("Installed dependencies exceed the 200 MB project limit.")
+        if language == "javascript":
+            node_mountpoint = project_root / "node_modules"
+            if node_mountpoint.is_symlink():
+                raise RuntimeError("Project node_modules path must not be a symlink.")
+            if node_mountpoint.exists() and (not node_mountpoint.is_dir() or any(node_mountpoint.iterdir())):
+                raise RuntimeError("Remove the existing non-empty node_modules directory before installing packages.")
+            node_mountpoint.mkdir(exist_ok=True)
         if final_dir.exists():
             shutil.rmtree(final_dir)
         stage_dir.rename(final_dir)
