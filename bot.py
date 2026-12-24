@@ -256,6 +256,14 @@ def upload(message):
         return
 
     user_id = message.from_user.id
+    membership_check = getattr(bot, "_aadi_host_check_membership", None)
+    if user_id != ADMIN_ID and membership_check and not membership_check(user_id):
+        bot.reply_to(
+            message,
+            "🔐 Join the required channel(s) before uploading your project.",
+            reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
+        )
+        return
     if getattr(bot, "_aadi_host_is_locked", lambda: False)() and user_id != ADMIN_ID:
         bot.reply_to(message, "🔒 Hosting is temporarily locked by the owner.")
         return
