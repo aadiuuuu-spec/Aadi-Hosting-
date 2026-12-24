@@ -139,8 +139,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         sent = bot.reply_to(message, "✦ ᴄʜᴇᴄᴋɪɴɢ ʀᴇsᴘᴏɴsᴇ sᴘᴇᴇᴅ…")
         elapsed = (time.monotonic() - started) * 1000
         bot.edit_message_text(
-            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
-            "⚡ <b>ʙᴏᴛ sᴘᴇᴇᴅ</b>\\n"
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
+            "⚡ <b>ʙᴏᴛ sᴘᴇᴇᴅ</b>\n"
             f"╰➤ ᴛᴇʟᴇɢʀᴀᴍ ʀᴇsᴘᴏɴsᴇ: <b>{elapsed:.0f} ms</b>",
             message.chat.id, sent.message_id,
         )
@@ -154,13 +154,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
         bot.reply_to(
             message,
-            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
-            "👤 <b>ᴍʏ ᴀᴄᴄᴏᴜɴᴛ</b>\\n"
-            "────────────────────\\n"
-            f"🆔 ɪᴅ: <code>{uid}</code>\\n"
-            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{count}/{user_limit(uid)}</b>\\n"
-            f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\\n"
-            f"💳 ᴘʟᴀɴ: <b>{html.escape(sub['expires_at']) if sub else 'Free'}</b>\\n"
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
+            "👤 <b>ᴍʏ ᴀᴄᴄᴏᴜɴᴛ</b>\n"
+            "────────────────────\n"
+            f"🆔 ɪᴅ: <code>{uid}</code>\n"
+            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{count}/{user_limit(uid)}</b>\n"
+            f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\n"
+            f"💳 ᴘʟᴀɴ: <b>{html.escape(sub['expires_at']) if sub else 'Free'}</b>\n"
             "╰────────────────────"
         )
 
@@ -173,13 +173,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
         bot.reply_to(
             message,
-            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
-            "📊 <b>ʜᴏsᴛɪɴɢ sᴛᴀᴛɪsᴛɪᴄs</b>\\n"
-            "────────────────────\\n"
-            f"👥 ᴜsᴇʀs: <b>{users}</b>\\n"
-            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{projects}</b>\\n"
-            f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\\n"
-            f"🚫 ʀᴇsᴛʀɪᴄᴛᴇᴅ: <b>{banned}</b>\\n"
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
+            "📊 <b>ʜᴏsᴛɪɴɢ sᴛᴀᴛɪsᴛɪᴄs</b>\n"
+            "────────────────────\n"
+            f"👥 ᴜsᴇʀs: <b>{users}</b>\n"
+            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{projects}</b>\n"
+            f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\n"
+            f"🚫 ʀᴇsᴛʀɪᴄᴛᴇᴅ: <b>{banned}</b>\n"
             "╰────────────────────"
         )
 
@@ -189,14 +189,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         keyboard.add(types.InlineKeyboardButton("✦ ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇs", url="https://t.me/Aadixbots"))
         bot.send_message(
             message.chat.id,
-            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
-            "📣 <b>sᴛᴀʏ ɪɴ ᴛʜᴇ ʟᴏᴏᴘ!</b>\\n"
-            "────────────────────\\n"
-            "ɢᴇᴛ ɴᴏᴛɪғɪᴇᴅ ᴀʙᴏᴜᴛ:\\n"
-            "› 🆕 ɴᴇᴡ ғᴇᴀᴛᴜʀᴇs & ᴜᴘᴅᴀᴛᴇs\\n"
-            "› 🐛 ʙᴜɢ ғɪxᴇs & ᴘᴀᴛᴄʜᴇs\\n"
-            "› 📢 ɪᴍᴘᴏʀᴛᴀɴᴛ ᴀɴɴᴏᴜɴᴄᴇᴍᴇɴᴛs\\n\\n"
-            "👇 <i>ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ</i>\\n"
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
+            "📣 <b>sᴛᴀʏ ɪɴ ᴛʜᴇ ʟᴏᴏᴘ!</b>\n"
+            "────────────────────\n"
+            "ɢᴇᴛ ɴᴏᴛɪғɪᴇᴅ ᴀʙᴏᴜᴛ:\n"
+            "› 🆕 ɴᴇᴡ ғᴇᴀᴛᴜʀᴇs & ᴜᴘᴅᴀᴛᴇs\n"
+            "› 🐛 ʙᴜɢ ғɪxᴇs & ᴘᴀᴛᴄʜᴇs\n"
+            "› 📢 ɪᴍᴘᴏʀᴛᴀɴᴛ ᴀɴɴᴏᴜɴᴄᴇᴍᴇɴᴛs\n\n"
+            "👇 <i>ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ</i>\n"
             "╰────────────────────",
             reply_markup=keyboard,
             disable_web_page_preview=True,
@@ -208,11 +208,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         keyboard.add(types.InlineKeyboardButton("✦ ᴄᴏɴᴛᴀᴄᴛ ᴏᴡɴᴇʀ", url="https://t.me/Chocopie_paglu"))
         bot.send_message(
             message.chat.id,
-            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
-            "💬 <b>ᴄᴏɴᴛᴀᴄᴛ & sᴜᴘᴘᴏʀᴛ</b>\\n"
-            "────────────────────\\n"
-            "ɴᴇᴇᴅ ʜᴇʟᴘ ᴡɪᴛʜ ʏᴏᴜʀ ᴘʀᴏᴊᴇᴄᴛ?\\n"
-            "sᴇɴᴅ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴛʜᴇ ᴏᴡɴᴇʀ ᴜsɪɴɢ ᴛʜᴇ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ.\\n"
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
+            "💬 <b>ᴄᴏɴᴛᴀᴄᴛ & sᴜᴘᴘᴏʀᴛ</b>\n"
+            "────────────────────\n"
+            "ɴᴇᴇᴅ ʜᴇʟᴘ ᴡɪᴛʜ ʏᴏᴜʀ ᴘʀᴏᴊᴇᴄᴛ?\n"
+            "sᴇɴᴅ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴛʜᴇ ᴏᴡɴᴇʀ ᴜsɪɴɢ ᴛʜᴇ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ.\n"
             "╰────────────────────",
             reply_markup=keyboard,
             disable_web_page_preview=True,
