@@ -375,7 +375,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                         )
                         bot.send_message(
                             row["chat_id"],
-                            "✅ Automatic dependency installation completed. Use /files to start or restart the project.\\n"
+                            "✅ Automatic dependency installation completed. Use /files to start or restart the project.\n"
                             f"<pre>{html.escape(result[-1800:])}</pre>",
                         )
                         audit(call.from_user.id, "auto_install_dependencies", row["id"])
@@ -383,7 +383,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                         bot.send_message(
                             row["chat_id"],
                             "⚠️ Upload approved, but automatic dependency installation failed. "
-                            "You can fix the manifest and use /manualinstall again.\\n"
+                            "You can fix the manifest and use /manualinstall again.\n"
                             f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
                         )
                         audit(call.from_user.id, "auto_install_failed", row["id"])
@@ -500,7 +500,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             types.InlineKeyboardButton("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
             types.InlineKeyboardButton("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
         )
-        bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\\nThis will copy your replied message to every user registered with the bot.", reply_markup=kb)
+        bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\nThis will copy your replied message to every user registered with the bot.", reply_markup=kb)
 
 
 
@@ -525,7 +525,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         lines = [f"👤 <b>User profile</b>", f"ID: <code>{uid}</code>", f"Status: {status}",
                  f"Projects: {len(projects)} / {limit}", f"Pending uploads: {pending}",
                  f"Subscription: {html.escape(sub['expires_at']) if sub else 'Free'}"]
-        bot.reply_to(message, "\\n".join(lines))
+        bot.reply_to(message, "\n".join(lines))
 
     @bot.message_handler(commands=["userprojects"])
     def user_projects(message):
@@ -545,7 +545,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         for row in rows:
             kb = file_keyboard(row["id"])
             bot.send_message(message.chat.id,
-                f"<b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\\n<code>{row['id']}</code>",
+                f"<b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\n<code>{row['id']}</code>",
                 reply_markup=kb)
 
     @bot.message_handler(commands=["resetlimit"])
@@ -901,10 +901,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             return
         bot.reply_to(
             message,
-            "💳 <b>Subscription management</b>\\n"
-            "/subscriptions — view your plan\\n"
-            "/addsubscription USER_ID DAYS\\n"
-            "/removesubscription USER_ID\\n"
+            "💳 <b>Subscription management</b>\n"
+            "/subscriptions — view your plan\n"
+            "/addsubscription USER_ID DAYS\n"
+            "/removesubscription USER_ID\n"
             "/checksubscription USER_ID",
         )
 
@@ -922,7 +922,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         for row in rows:
             bot.send_message(
                 message.chat.id,
-                f"📁 <b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\\n"
+                f"📁 <b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\n"
                 f"Owner: <code>{row['user_id']}</code> · ID: <code>{row['id']}</code>",
                 reply_markup=file_keyboard(row["id"]),
             )
