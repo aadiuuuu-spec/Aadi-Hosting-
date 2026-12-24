@@ -10,7 +10,7 @@ A Telegram-based Python and JavaScript script manager.
 
 - Upload individual `.py` / `.js` files or bounded ZIP projects (20 MB upload maximum; 10 MB extracted)
 - Per-user file ownership checks and a three-file limit
-- Start, stop, view recent logs, and delete
+- Start, stop, restart, view recent logs, and delete
 - CPU, memory, process-count, read-only filesystem, and no-network restrictions for each script
 - SQLite metadata storage
 - Bot token and admin ID supplied through environment variables
@@ -80,7 +80,8 @@ New uploads are stored as pending requests and are **not executable until the ow
 
 Available user commands:
 - `/start`, `/help` — welcome and help
-- `/files` — list approved projects
+- `/files`, `/checkfiles` — list approved projects
+- `/uploadfile` — upload instructions
 - `/myinfo` — account and quota details
 - `/subscriptions` — current plan and expiry
 - `/status`, `/ping`, `/botspeed` — service checks
@@ -91,7 +92,7 @@ Owner-only commands:
 - `/adminpanel`, `/pending`, `/usermanagement` — review queue and account overview
 - `/addadmin USER_ID`, `/removeadmin USER_ID`, `/admins` — manage admin roles
 - `/ban USER_ID`, `/unban USER_ID` — account restrictions
-- `/setlimit USER_ID COUNT` — custom project quota
+- `/setlimit USER_ID COUNT` (alias: `/allow`) — custom project quota
 - `/addsubscription USER_ID DAYS`, `/removesubscription USER_ID`, `/checksubscription USER_ID`
 - `/lockbot`, `/unlockbot` — pause/resume new uploads
 - `/channeladd @channel [invite_link]`, `/channelremove CHANNEL`, `/channels` — force-join configuration
