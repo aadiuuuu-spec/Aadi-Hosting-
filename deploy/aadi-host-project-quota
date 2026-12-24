@@ -50,7 +50,7 @@ case "$FSTYPE" in
     [[ ",$OPTIONS," == *",prjquota,"* ]] || {
       echo "ext4 project quotas are not enabled; enable the project and quota features and mount with prjquota." >&2; exit 1;
     }
-    chattr -p "$QUOTA_ID" +P "$TARGET"
+    chattr -R -p "$QUOTA_ID" +P "$TARGET"
     setquota -P "$QUOTA_ID" 0 "$((QUOTA_SIZE_MB * 1024))" 0 "$QUOTA_INODES" "$SOURCE"
     ;;
   *)
