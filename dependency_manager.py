@@ -1,4 +1,3 @@
-import os
 import re
 import shutil
 import subprocess
@@ -97,7 +96,7 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
         )
         command = ["sh", "-lc", prepare_npm, "aadi-builder", *safe_packages]
 
-    uid, gid = os.getuid(), os.getgid()
+    uid, gid = 10001, 10001
     container_name = f"aadi-dep-build-{uuid.uuid4().hex[:12]}"
     try:
         inspect = _docker(["image", "inspect", image], timeout=15)
