@@ -256,7 +256,7 @@ def start(message):
     display_name = html.escape(user.first_name or "there")
     username = f"@{html.escape(user.username)}" if user.username else "Not set"
     mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
-    role = "👑 Owner" if user_id == ADMIN_ID else ("🛡️ Admin" if getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id) else "🆓 User")
+    rank = "👑 Owner" if user_id == ADMIN_ID else ("🛡️ Admin" if getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id) else "🆓 Free User")
 
     with db() as conn:
         project_count = conn.execute(
@@ -264,36 +264,29 @@ def start(message):
         ).fetchone()[0]
 
     welcome_text = (
-        "╭━━━━━━━━━━━━━━━━━━━━╮\n"
+        "╔═════════════════════╗\n"
         "      🚀 <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n"
-        "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        f"👋 Welcome, {mention}!\n"
-        "<i>Your simple workspace for managing hosted scripts.</i>\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "👤 <b>YOUR ACCOUNT</b>\n"
+        "╚═════════════════════╝\n"
+        f"👋 Hey {mention}, welcome back!\n\n"
+        "──────────────────────\n"
         f"🆔 ID: <code>{user_id}</code>\n"
         f"✳️ Username: {username}\n"
-        f"🏷️ Access: {role}\n"
+        f"🏖️ Rank: {rank}\n"
         f"📁 Projects: <b>{project_count} / {MAX_FILES_PER_USER}</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "⚡ <b>GET STARTED</b>\n"
-        "📤 Send a <code>.py</code>, <code>.js</code> or <code>.zip</code> project.\n"
-        "🕓 The owner must approve every upload before it can run.\n"
-        "📂 Use /files to manage your projects.\n"
-        "▶ Start • ■ Stop • 📄 View logs • 🗑 Delete\n\n"
-        "🛡️ <b>Runtime protection</b>\n"
-        "Each script runs in its own restricted Docker container with resource limits and operator-configured network access.\n\n"
-        "<i>Dependencies in project manifests are installed automatically after upload approval. Use /manualinstall PROJECT_ID for additional packages.</i>"
+        "──────────────────────\n\n"
+        "⚡ <b>What can I do for you?</b>\n"
+        "› Upload .py / .js scripts or .zip archives\n"
+        "› Run &amp; manage your bots 24/7\n"
+        "› Auto-install missing packages\n\n"
+        "👇 Tap a button below to get started!"
     )
 
-    kb = types.InlineKeyboardMarkup(row_width=2)
-    kb.row(
-        types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL),
-        types.InlineKeyboardButton("💬 Support", url=SUPPORT_URL),
+    bot.send_message(
+        message.chat.id,
+        welcome_text,
+        reply_markup=main_menu_keyboard(user_id),
+        disable_web_page_preview=True,
     )
-    kb.add(types.InlineKeyboardButton("👨‍💻 Contact Owner", url="https://t.me/Chocopie_paglu"))
-    bot.send_message(message.chat.id, welcome_text, reply_markup=main_menu_keyboard(user_id), disable_web_page_preview=True)
-    bot.send_message(message.chat.id, "Use the menu below to manage your projects.", reply_markup=kb)
 
 
 @bot.message_handler(commands=["files", "checkfiles"])
