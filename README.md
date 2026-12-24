@@ -8,7 +8,7 @@ A Telegram-based Python and JavaScript script manager.
 
 ## MVP features
 
-- Upload individual `.py` and `.js` files (1.5 MB maximum)
+- Upload individual `.py` / `.js` files or bounded ZIP projects (20 MB upload maximum; 10 MB extracted)
 - Per-user file ownership checks and a three-file limit
 - Start, stop, view recent logs, and delete
 - CPU, memory, process-count, read-only filesystem, and no-network restrictions for each script
@@ -99,4 +99,4 @@ The default quota is three projects; an active owner-granted subscription allows
 
 ## Deliberately not enabled yet
 
-The uploaded archive also contains ZIP uploads, automatic dependency installation, and host-process execution. Those are **not copied** into this build: its original implementation runs user code on the bot host and installs packages into host-managed environments, which is not an acceptable public-hosting isolation boundary. ZIP support needs bounded archive extraction and a project-directory container model; dependency installation needs a controlled image-build worker. The current runner remains Docker-based, with network disabled and resource limits. Do not treat regex scanning or approval as a sandbox.
+The uploaded archive also contains ZIP uploads, automatic dependency installation, and host-process execution. Those are **not copied** into this build: its original implementation runs user code on the bot host and installs packages into host-managed environments, which is not an acceptable public-hosting isolation boundary. ZIP uploads are enabled with path-traversal, symlink, file-count, per-file-size, total-unpacked-size, and compression-ratio checks. Each extracted project is mounted read-only into its own restricted Docker container. Dependency installation remains disabled until a controlled image-build worker is added. The current runner remains Docker-based, with network disabled and resource limits. Do not treat regex scanning or approval as a sandbox.
