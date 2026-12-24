@@ -2,13 +2,12 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import uuid
 from pathlib import Path
 
 MAX_MANUAL_PACKAGES = 20
 MAX_DEPENDENCY_BYTES = 200 * 1024 * 1024
-PACKAGE_SPEC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*(?:\\[[A-Za-z0-9._,-]+\\])?(?:[<>=!~]{1,2}[A-Za-z0-9.*+!_-]+)?$")
+PACKAGE_SPEC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*(?:\[[A-Za-z0-9._,-]+\])?(?:[<>=!~]{1,2}[A-Za-z0-9.*+!_-]+)?$")
 NPM_SPEC = re.compile(r"^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+(?:@[A-Za-z0-9.*+_~^!=-]+)?$")
 
 
