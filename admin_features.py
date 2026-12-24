@@ -284,6 +284,47 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 bot.send_message(row["chat_id"], text)
             except Exception:
                 pass
+
+            # Upload approval also authorizes an automatic manifest-based dependency
+            # build. No manifest means no package installation is attempted.
+            if decision == "yes":
+                approved_path = Path(row["path"]).resolve()
+                upload_root = Path(upload_dir).resolve()
+                project_root = approved_path.parent
+                while project_root.parent != upload_root and upload_root in project_root.parents:
+                    project_root = project_root.parent
+                manifest_names = (
+                    ("requirements.txt", "pyproject.toml")
+                    if row["language"] == "python"
+                    else ("package.json",)
+                )
+                manifests = [project_root / name for name in manifest_names if (project_root / name).is_file()]
+                if manifests:
+                    progress = None
+                    try:
+                        progress = bot.send_message(
+                            row["chat_id"],
+                            "📦 Upload approved. Dependency manifest detected; installing packages automatically…",
+                        )
+                        from dependency_manager import install_project_dependencies
+                        result = install_project_dependencies(
+                            row["id"], approved_path, row["language"], Path(upload_dir).parent,
+                            packages=(), project_root=project_root,
+                        )
+                        bot.send_message(
+                            row["chat_id"],
+                            "✅ Automatic dependency installation completed. Use /files to start or restart the project.\\n"
+                            f"<pre>{html.escape(result[-1800:])}</pre>",
+                        )
+                        audit(call.from_user.id, "auto_install_dependencies", row["id"])
+                    except Exception as exc:
+                        bot.send_message(
+                            row["chat_id"],
+                            "⚠️ Upload approved, but automatic dependency installation failed. "
+                            "You can fix the manifest and use /manualinstall again.\\n"
+                            f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
+                        )
+                        audit(call.from_user.id, "auto_install_failed", row["id"])
             bot.answer_callback_query(call.id, "Processed.")
             try:
                 bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
