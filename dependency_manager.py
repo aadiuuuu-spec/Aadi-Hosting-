@@ -41,7 +41,7 @@ def _size_bytes(root):
     return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
 
 
-def install_project_dependencies(project_id, project_path, language, data_dir, packages=()):
+def install_project_dependencies(project_id, project_path, language, data_dir, packages=(), project_root=None):
     """Build dependencies in a disposable, resource-limited container.
 
     The project is mounted read-only. Only a fresh staging dependency directory
@@ -54,7 +54,9 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
         raise ValueError("Project entry point or language is invalid.")
 
     safe_packages = validate_packages(language, list(packages))
-    project_root = project_path.parent
+    project_root = Path(project_root).resolve() if project_root is not None else project_path.parent
+    if not project_root.is_dir() or project_path != project_root and project_root not in project_path.parents:
+        raise ValueError("Project root does not contain the entry point.")
     dependency_root = data_dir / "dependencies"
     dependency_root.mkdir(parents=True, exist_ok=True)
     final_dir = dependency_root / str(project_id)
