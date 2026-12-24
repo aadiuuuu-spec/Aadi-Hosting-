@@ -115,6 +115,8 @@ def start(message):
     """
     user = message.from_user
     user_id = user.id
+    with db() as conn:
+        conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
     display_name = html.escape(user.first_name or "there")
     username = f"@{html.escape(user.username)}" if user.username else "Not set"
     mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
