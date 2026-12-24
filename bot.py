@@ -118,7 +118,7 @@ def start(message):
     display_name = html.escape(user.first_name or "there")
     username = f"@{html.escape(user.username)}" if user.username else "Not set"
     mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
-    role = "👑 Owner" if user_id == ADMIN_ID else "🛡️ Admin" if user_id == ADMIN_ID else "🆓 User"
+    role = "👑 Owner" if user_id == ADMIN_ID else "🆓 User"
 
     with db() as conn:
         project_count = conn.execute(
