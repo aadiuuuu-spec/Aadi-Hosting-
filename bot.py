@@ -233,7 +233,7 @@ def start(message):
         "📂 Use /files to manage your projects.\n"
         "▶ Start • ■ Stop • 📄 View logs • 🗑 Delete\n\n"
         "🛡️ <b>Runtime protection</b>\n"
-        "Each script runs in its own restricted Docker container with network access disabled and resource limits applied.\n\n"
+        "Each script runs in its own restricted Docker container with resource limits and operator-configured network access.\n\n"
         "<i>Use /manualinstall PROJECT_ID to request dependencies. The owner reviews every installation before it runs.</i>"
     )
 
