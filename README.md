@@ -69,6 +69,11 @@ Uploaded programs and package build scripts are untrusted. Runtime containers us
 
 This is a baseline, not a perfect sandbox. For public multi-user hosting, run the controller and build worker on a dedicated worker host/VM, use stronger isolation (for example, microVMs), audit logs, rate limits, and operational monitoring. Apply host firewall egress rules to block loopback, private/LAN, link-local, and cloud-metadata destinations while allowing only required public services. Docker bridge networking alone is not an egress security policy. Do not expose Docker socket access, bot tokens, or controller files to uploaded workloads.
 
+## Health endpoints
+
+- `GET /health/live` confirms the controller process and HTTP health server are alive.
+- `GET /health/ready` checks SQLite, Docker CLI/daemon, and the project quota helper. It returns HTTP 503 when project execution is not ready; a Railway liveness check must not be mistaken for execution readiness.
+
 ## Current limitations
 
 - Python and JavaScript entry points are supported; ZIP projects can include local modules and assets.
@@ -85,7 +90,9 @@ New uploads are stored as pending requests and are **not executable until the ow
 Available user commands:
 - `/start`, `/help` — welcome and help
 - `/files`, `/checkfiles` — list approved projects
-- `/uploadfile` — upload instructions\n- `/renameproject PROJECT_ID NEW_NAME` — rename an approved project\n- Project controls include a main-file selector for ZIP projects with multiple Python/JavaScript entry points
+- `/uploadfile` — upload instructions
+- `/renameproject PROJECT_ID NEW_NAME` — rename an approved project
+- Project controls include a main-file selector for ZIP projects with multiple Python/JavaScript entry points
 - `/myinfo` — account and quota details
 - `/subscriptions` — current plan and expiry
 - `/status`, `/ping`, `/botspeed` — service checks
