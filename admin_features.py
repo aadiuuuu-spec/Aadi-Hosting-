@@ -293,13 +293,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 project_root = approved_path.parent
                 while project_root.parent != upload_root and upload_root in project_root.parents:
                     project_root = project_root.parent
-                manifest_names = (
-                    ("requirements.txt", "pyproject.toml")
-                    if row["language"] == "python"
-                    else ("package.json",)
-                )
-                manifests = [project_root / name for name in manifest_names if (project_root / name).is_file()]
-                if manifests:
+                from dependency_manager import has_dependency_manifest
+                if has_dependency_manifest(project_root, row["language"]):
                     progress = None
                     try:
                         progress = bot.send_message(
