@@ -2,6 +2,7 @@ import html
 import os
 import sqlite3
 import subprocess
+import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,12 +23,15 @@ MAX_FILES_PER_USER = 3
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
+bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=True, num_threads=8)
+_IMAGE_LOCKS = {}
+_IMAGE_LOCKS_GUARD = threading.Lock()
 
 
 @contextmanager
 def db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -52,6 +56,9 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_files_user_created ON files(user_id, created_at DESC)")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
 
 
 def run_docker(args, timeout=25):
@@ -62,6 +69,20 @@ def run_docker(args, timeout=25):
         timeout=timeout,
         check=False,
     )
+
+
+def ensure_image(image):
+    """Pull a runtime image once, without making every start pay the cold-pull cost."""
+    with _IMAGE_LOCKS_GUARD:
+        lock = _IMAGE_LOCKS.setdefault(image, threading.Lock())
+    with lock:
+        check = run_docker(["image", "inspect", image], timeout=10)
+        if check.returncode == 0:
+            return
+        pulled = run_docker(["pull", image], timeout=180)
+        if pulled.returncode != 0:
+            detail = (pulled.stderr or pulled.stdout).strip()
+            raise RuntimeError(f"Could not prepare runtime image: {detail[-900:]}")
 
 
 def owned_file(file_id, user_id):
@@ -187,6 +208,9 @@ def manage_file(call):
         bot.answer_callback_query(call.id, "Stored file is unavailable.", show_alert=True)
         return
 
+    # Acknowledge immediately; Docker operations can take time on cold starts.
+    bot.answer_callback_query(call.id, "Working…")
+    progress = None
     try:
         if action == "start":
             image, command = (
@@ -194,9 +218,15 @@ def manage_file(call):
                 if row["language"] == "python"
                 else ("node:22-alpine", ["node", f"/app/{path.name}"])
             )
+            progress = bot.send_message(call.message.chat.id, f"⏳ Preparing <b>{html.escape(row['filename'])}</b>…")
+            ensure_image(image)
             existing = run_docker(["inspect", "-f", "{{.State.Running}}", container_name])
             if existing.returncode == 0 and existing.stdout.strip() == "true":
-                bot.answer_callback_query(call.id, "Already running.")
+                bot.edit_message_text(
+                    f"▶ <b>{html.escape(row['filename'])}</b> is already running.",
+                    call.message.chat.id,
+                    progress.message_id,
+                )
                 return
             run_docker(["rm", "-f", container_name])
             args = [
@@ -216,31 +246,37 @@ def manage_file(call):
                 raise RuntimeError(result.stderr[-1200:] or "Docker start failed.")
             with db() as conn:
                 conn.execute("UPDATE files SET container_id=? WHERE id=?", (container_name, file_id))
-            bot.answer_callback_query(call.id, "Container started.")
-            bot.send_message(call.message.chat.id, f"▶ Started <b>{html.escape(row['filename'])}</b>")
+            bot.edit_message_text(
+                f"▶ Started <b>{html.escape(row['filename'])}</b>",
+                call.message.chat.id,
+                progress.message_id,
+            )
         elif action == "stop":
             result = run_docker(["rm", "-f", container_name])
             if result.returncode not in (0, 1):
                 raise RuntimeError(result.stderr[-500:])
-            bot.answer_callback_query(call.id, "Stopped.")
             bot.send_message(call.message.chat.id, "■ Container stopped.")
         elif action == "logs":
             result = run_docker(["logs", "--tail", "25", container_name])
             output = (result.stdout + result.stderr).strip() or "No logs available."
-            bot.answer_callback_query(call.id, "Logs fetched.")
             bot.send_message(call.message.chat.id, f"<pre>{html.escape(output[-3500:])}</pre>")
         elif action == "delete":
             run_docker(["rm", "-f", container_name])
             with db() as conn:
                 conn.execute("DELETE FROM files WHERE id=? AND user_id=?", (file_id, call.from_user.id))
             path.unlink(missing_ok=True)
-            bot.answer_callback_query(call.id, "Deleted.")
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
         else:
-            bot.answer_callback_query(call.id, "Unknown action.")
+            bot.send_message(call.message.chat.id, "Unknown action.")
     except Exception as exc:
-        bot.answer_callback_query(call.id, "Action failed.", show_alert=True)
-        bot.send_message(call.message.chat.id, f"Error: <code>{html.escape(str(exc)[:900])}</code>")
+        error_text = f"Error: <code>{html.escape(str(exc)[:900])}</code>"
+        if progress is not None:
+            try:
+                bot.edit_message_text(error_text, call.message.chat.id, progress.message_id)
+            except Exception:
+                bot.send_message(call.message.chat.id, error_text)
+        else:
+            bot.send_message(call.message.chat.id, error_text)
 
 
 @bot.message_handler(commands=["admin"])
