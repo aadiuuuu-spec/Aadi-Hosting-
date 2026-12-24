@@ -881,3 +881,78 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     bot._aadi_host_is_admin = is_admin
     bot._aadi_host_is_locked = locked
     bot._aadi_host_user_limit = user_limit
+
+    def owner_menu_action(message, action):
+        if not owner_only(message):
+            return
+        value = "1" if action == "lock" else "0"
+        with connect() as conn:
+            conn.execute("UPDATE bot_settings SET value=? WHERE key='locked'", (value,))
+        audit(message.from_user.id, "lock_bot" if value == "1" else "unlock_bot")
+        bot.reply_to(message, "🔒 Uploads locked." if value == "1" else "🔓 Uploads unlocked.")
+
+    def subscription_menu(message):
+        if not owner_only(message):
+            return
+        bot.reply_to(
+            message,
+            "💳 <b>Subscription management</b>\\n"
+            "/subscriptions — view your plan\\n"
+            "/addsubscription USER_ID DAYS\\n"
+            "/removesubscription USER_ID\\n"
+            "/checksubscription USER_ID",
+        )
+
+    def admin_all_files(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT id,user_id,filename,language FROM files ORDER BY created_at DESC LIMIT 30"
+            ).fetchall()
+        if not rows:
+            bot.reply_to(message, "📂 No hosted projects found.")
+            return
+        bot.reply_to(message, "📂 <b>All hosted projects</b> (latest 30)")
+        for row in rows:
+            bot.send_message(
+                message.chat.id,
+                f"📁 <b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\\n"
+                f"Owner: <code>{row['user_id']}</code> · ID: <code>{row['id']}</code>",
+                reply_markup=file_keyboard(row["id"]),
+            )
+
+    @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() in {
+        "⚡ Bot Speed", "📊 Statistics", "📦 Manual Install", "👤 My Info",
+        "📢 Updates Channel", "📞 Contact Owner", "💳 Subscriptions",
+        "📢 Broadcast", "🔒 Lock Bot", "🔓 Unlock Bot", "🟢 Running All Code",
+        "👥 User Management", "📋 Pending Files", "👑 Admin Panel",
+        "📢 Channel Add", "📂 Check All Files",
+    })
+    def reply_menu_dispatch(message):
+        label = message.text.strip()
+        actions = {
+            "⚡ Bot Speed": botspeed,
+            "📊 Statistics": statistics,
+            "📦 Manual Install": manual_install_request,
+            "👤 My Info": myinfo,
+            "📢 Updates Channel": updates,
+            "📞 Contact Owner": contact,
+            "📢 Broadcast": broadcast,
+            "🟢 Running All Code": run_all_projects,
+            "👥 User Management": user_management,
+            "📋 Pending Files": pending_cmd,
+            "👑 Admin Panel": admin_panel,
+            "📢 Channel Add": channel_add,
+            "📂 Check All Files": admin_all_files,
+        }
+        if label == "💳 Subscriptions":
+            subscription_menu(message)
+        elif label == "🔒 Lock Bot":
+            owner_menu_action(message, "lock")
+        elif label == "🔓 Unlock Bot":
+            owner_menu_action(message, "unlock")
+        else:
+            action = actions.get(label)
+            if action:
+                action(message)
