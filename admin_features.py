@@ -181,13 +181,16 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                    types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
             bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
 
-    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:")))
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:")))
     def admin_callbacks(call):
         if not is_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
             return
         if call.data.startswith("broadcast:"):
             _, decision, request_id = call.data.split(":", 2)
+            if decision not in {"yes", "no"}:
+                bot.answer_callback_query(call.id, "Invalid broadcast action.", show_alert=True)
+                return
             with connect() as conn:
                 pending = conn.execute("SELECT * FROM pending_broadcasts WHERE id=? AND actor_id=?", (request_id, call.from_user.id)).fetchone()
                 if pending:
