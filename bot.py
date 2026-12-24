@@ -240,6 +240,10 @@ def start(message):
 
 @bot.message_handler(commands=["files", "checkfiles"])
 def list_files(message):
+    user_id = message.from_user.id
+    if user_id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id) <= 0:
+        bot.reply_to(message, "⛔ Your hosting access is restricted. Contact the owner.")
+        return
     with db() as conn:
         rows = conn.execute(
             "SELECT id, filename FROM files WHERE user_id=? ORDER BY created_at DESC",
@@ -360,6 +364,9 @@ def manage_file(call):
             row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
     if not row:
         bot.answer_callback_query(call.id, "File not found or you do not have permission.", show_alert=True)
+        return
+    if call.from_user.id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(call.from_user.id) <= 0:
+        bot.answer_callback_query(call.id, "Your hosting access is restricted.", show_alert=True)
         return
 
     container_name = f"aadi-host-{row['id']}"
