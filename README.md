@@ -13,7 +13,7 @@ A Telegram-based Python and JavaScript script manager.
 - Start, stop, restart, view recent logs, and delete
 - ZIP project support with bounded extraction and nested entry points
 - Owner-approved Python and Node.js dependency builds
-- CPU, memory, process-count, read-only filesystem, and no-network restrictions for each script
+- CPU, memory, process-count, and read-only filesystem restrictions for each script; network mode is operator-configurable
 - SQLite metadata storage
 - Bot token and admin ID supplied through environment variables
 
@@ -70,7 +70,6 @@ This is a baseline, not a perfect sandbox. For public multi-user hosting, run th
 ## Current limitations
 
 - Python and JavaScript entry points are supported; ZIP projects can include local modules and assets.
-- No third-party package installation is provided.
 - No persistent writable user storage is mounted into workloads.
 - Build and runtime images are downloaded on first use.
 - Dependency builds require outbound network access to package registries.
@@ -90,6 +89,7 @@ Available user commands:
 - `/status`, `/ping`, `/botspeed` — service checks
 - `/statistics` — public project statistics
 - `/updateschannel`, `/contactowner` — support links
+- `/manualinstall PROJECT_ID [package1 package2 ...]` (alias: `/install`) — request owner-approved dependencies from a manifest or named packages
 
 Owner-only commands:
 - `/adminpanel`, `/pending`, `/usermanagement` — review queue and account overview
@@ -100,7 +100,6 @@ Owner-only commands:
 - `/lockbot`, `/unlockbot` — pause/resume new uploads
 - `/channeladd @channel [invite_link]`, `/channelremove CHANNEL`, `/channels` — force-join configuration
 - `/runallcode`, `/stopall` — owner-only bulk container controls
-- `/manualinstall PROJECT_ID [package1 package2 ...]` (alias: `/install`) — request owner-approved dependencies from `requirements.txt`, `pyproject.toml`, or `package.json`, or specify up to 20 packages
 - Reply to a message with `/broadcast` — copy it to known users
 
 The default quota is three projects; an active owner-granted subscription allows five unless a custom quota is set. The owner account is exempt from the upload quota.
