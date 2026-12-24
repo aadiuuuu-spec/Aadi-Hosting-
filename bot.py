@@ -107,6 +107,7 @@ def extract_zip_project(data, request_id):
                 raise ValueError("ZIP must contain 1–100 files.")
             total_size = 0
             extracted = []
+            seen_paths = set()
             for info in entries:
                 normalized = info.filename.replace("\\", "/")
                 member = PurePosixPath(normalized)
@@ -125,6 +126,9 @@ def extract_zip_project(data, request_id):
                 if info.file_size and (not info.compress_size or info.file_size / info.compress_size > 100):
                     raise ValueError("ZIP compression ratio is too high.")
                 destination = (project_dir.joinpath(*member.parts)).resolve()
+                if destination in seen_paths:
+                    raise ValueError("ZIP contains duplicate file paths.")
+                seen_paths.add(destination)
                 if project_dir not in destination.parents:
                     raise ValueError("ZIP path escapes the project directory.")
                 destination.parent.mkdir(parents=True, exist_ok=True)
