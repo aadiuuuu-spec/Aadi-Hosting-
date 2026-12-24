@@ -49,6 +49,8 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
     and copied out only after a successful build. No secrets or Docker socket
     are mounted into the builder.
     """
+    if not re.fullmatch(r"[a-f0-9]{12}", str(project_id)):
+        raise ValueError("Invalid project identifier.")
     project_path = Path(project_path).resolve()
     data_dir = Path(data_dir).resolve()
     if not project_path.is_file() or language not in {"python", "javascript"}:
@@ -157,6 +159,9 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
     except subprocess.TimeoutExpired:
         raise RuntimeError("Dependency build timed out after 10 minutes.")
     finally:
-        _docker(["rm", "-f", container_name], timeout=20)
+        try:
+            _docker(["rm", "-f", container_name], timeout=20)
+        except Exception:
+            pass
         if stage_dir.exists():
             shutil.rmtree(stage_dir, ignore_errors=True)
