@@ -516,6 +516,8 @@ def process_upload_main_file(message, request_id):
     try:
         candidates = json.loads(state["candidates"])
         root = project_root_for(state["path"])
+        if selected.lower() == "/skip":
+            selected = Path(state["path"]).resolve().relative_to(root).as_posix()
         target = resolve_entrypoint(root, selected)
         if selected not in candidates:
             raise ValueError("Choose one of the project's Python/JavaScript entry points.")
