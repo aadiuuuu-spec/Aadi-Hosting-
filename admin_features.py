@@ -239,6 +239,62 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         audit(message.from_user.id, "broadcast", f"sent={ok},failed={failed}")
         bot.reply_to(message, f"📢 Broadcast complete. Sent: {ok}; failed: {failed}.")
 
+
+    @bot.message_handler(commands=["lockbot", "unlockbot"])
+    def lock_commands(message):
+        if not owner_only(message):
+            return
+        value = "1" if message.text.split()[0].split("@")[0] == "/lockbot" else "0"
+        with connect() as conn:
+            conn.execute("UPDATE bot_settings SET value=? WHERE key='locked'", (value,))
+        audit(message.from_user.id, "lock_bot" if value == "1" else "unlock_bot")
+        bot.reply_to(message, "🔒 Uploads locked." if value == "1" else "🔓 Uploads unlocked.")
+
+    @bot.message_handler(commands=["addsubscription"])
+    def add_subscription(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            bot.reply_to(message, "Usage: /addsubscription USER_ID DAYS")
+            return
+        from datetime import datetime, timedelta, timezone
+        uid, days = int(parts[1]), min(int(parts[2]), 3650)
+        expiry = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+        with connect() as conn:
+            conn.execute("INSERT INTO subscriptions(user_id,expires_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at", (uid, expiry))
+        audit(message.from_user.id, "add_subscription", f"{uid}:{days}")
+        bot.reply_to(message, f"💳 Subscription active for <code>{uid}</code> until <code>{expiry[:10]}</code>.")
+
+    @bot.message_handler(commands=["removesubscription"])
+    def remove_subscription(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /removesubscription USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            conn.execute("DELETE FROM subscriptions WHERE user_id=?", (uid,))
+        audit(message.from_user.id, "remove_subscription", uid)
+        bot.reply_to(message, f"Subscription removed for <code>{uid}</code>.")
+
+    @bot.message_handler(commands=["checksubscription"])
+    def check_subscription(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /checksubscription USER_ID")
+            return
+        with connect() as conn:
+            row = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (int(parts[1]),)).fetchone()
+        if not row:
+            bot.reply_to(message, "No subscription found.")
+            return
+        bot.reply_to(message, f"Subscription expiry: <code>{html.escape(row['expires_at'])}</code>")
+
     # Expose shared policy checks to the main upload handler.
     bot._aadi_host_is_locked = locked
     bot._aadi_host_user_limit = user_limit
