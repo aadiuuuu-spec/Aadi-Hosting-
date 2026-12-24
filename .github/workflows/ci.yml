@@ -18,6 +18,8 @@ jobs:
         run: pip install -r requirements.txt
       - name: Compile all Python modules
         run: python -m compileall -q .
+      - name: Bytecode compile entry points
+        run: python -m py_compile bot.py admin_features.py
       - name: Verify expected feature modules
         run: |
           python - <<'PY'
