@@ -281,7 +281,8 @@ def start(message):
         types.InlineKeyboardButton("💬 Support", url=SUPPORT_URL),
     )
     kb.add(types.InlineKeyboardButton("👨‍💻 Contact Owner", url="https://t.me/Chocopie_paglu"))
-    bot.send_message(message.chat.id, welcome_text, reply_markup=main_menu_keyboard(), disable_web_page_preview=True)\n    bot.send_message(message.chat.id, "Use the menu below to manage your projects.", reply_markup=kb)
+    bot.send_message(message.chat.id, welcome_text, reply_markup=main_menu_keyboard(), disable_web_page_preview=True)
+    bot.send_message(message.chat.id, "Use the menu below to manage your projects.", reply_markup=kb)
 
 
 @bot.message_handler(commands=["files", "checkfiles"])
