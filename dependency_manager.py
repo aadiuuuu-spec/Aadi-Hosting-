@@ -45,9 +45,9 @@ def _size_bytes(root):
 def install_project_dependencies(project_id, project_path, language, data_dir, packages=(), project_root=None):
     """Build dependencies in a disposable, resource-limited container.
 
-    The project is mounted read-only. Only a fresh staging dependency directory
-    is writable. No bot token, Docker socket, or host application files are
-    mounted into the build container.
+    Source is mounted read-only. Dependencies are built on a size-limited tmpfs
+    and copied out only after a successful build. No secrets or Docker socket
+    are mounted into the builder.
     """
     project_path = Path(project_path).resolve()
     data_dir = Path(data_dir).resolve()
@@ -56,8 +56,9 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
 
     safe_packages = validate_packages(language, list(packages))
     project_root = Path(project_root).resolve() if project_root is not None else project_path.parent
-    if not project_root.is_dir() or project_path != project_root and project_root not in project_path.parents:
+    if not project_root.is_dir() or project_root not in project_path.parents:
         raise ValueError("Project root does not contain the entry point.")
+
     dependency_root = data_dir / "dependencies"
     dependency_root.mkdir(parents=True, exist_ok=True)
     final_dir = dependency_root / str(project_id)
@@ -71,8 +72,10 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
         if not safe_packages and not requirements.is_file() and not pyproject.is_file():
             shutil.rmtree(stage_dir, ignore_errors=True)
             raise ValueError("No requirements.txt or pyproject.toml found. Add a manifest or specify packages.")
-        command = ["python", "-m", "pip", "install", "--disable-pip-version-check",
-                   "--no-cache-dir", "--target", "/deps"]
+        command = [
+            "python", "-m", "pip", "install", "--disable-pip-version-check",
+            "--no-cache-dir", "--target", "/deps",
+        ]
         if requirements.is_file():
             command += ["-r", "/src/requirements.txt"]
         elif pyproject.is_file():
@@ -84,16 +87,16 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
         if not safe_packages and not package_json.is_file():
             shutil.rmtree(stage_dir, ignore_errors=True)
             raise ValueError("No package.json found. Add a manifest or specify packages.")
-        if package_json.is_file():
-            shutil.copy2(package_json, stage_dir / "package.json")
-            lock = project_root / "package-lock.json"
-            if lock.is_file():
-                shutil.copy2(lock, stage_dir / "package-lock.json")
-        command = ["npm", "install", "--prefix", "/deps", "--no-audit", "--no-fund"]
-        if not package_json.is_file():
-            command += ["--no-save"]
-        command += safe_packages
+        prepare_npm = (
+            "if [ -f /src/package.json ]; then cp /src/package.json /deps/package.json; "
+            "else printf '{}' > /deps/package.json; fi; "
+            "if [ -f /src/package-lock.json ]; then cp /src/package-lock.json /deps/package-lock.json; fi; "
+            'exec npm install --prefix /deps --no-audit --no-fund "$@"'
+        )
+        command = ["sh", "-lc", prepare_npm, "aadi-builder", *safe_packages]
 
+    uid, gid = os.getuid(), os.getgid()
+    container_name = f"aadi-dep-build-{uuid.uuid4().hex[:12]}"
     try:
         inspect = _docker(["image", "inspect", image], timeout=15)
         if inspect.returncode != 0:
@@ -101,29 +104,44 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
             if pull.returncode != 0:
                 raise RuntimeError((pull.stderr or pull.stdout)[-1200:] or "Could not download build image.")
 
-        container_name = f"aadi-dep-build-{uuid.uuid4().hex[:12]}"
         args = [
-            "run", "--rm", "--name", container_name,
+            "run", "-d", "--name", container_name,
             "--network", "bridge",
             "--memory", "512m", "--memory-swap", "512m",
             "--cpus", "1.0", "--pids-limit", "128",
-            "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
+            "--read-only", "--user", f"{uid}:{gid}",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--log-driver", "local", "--log-opt", "max-size=2m", "--log-opt", "max-file=1",
+            "--tmpfs", f"/deps:rw,nosuid,size=256m,uid={uid},gid={gid},mode=0770",
+            "--tmpfs", f"/home/builder:rw,nosuid,size=16m,uid={uid},gid={gid},mode=0700",
             "--tmpfs", "/tmp:rw,nosuid,size=128m",
-            "--tmpfs", "/home/builder:rw,nosuid,size=16m",
             "-e", "HOME=/home/builder",
             "-v", f"{project_root}:/src:ro",
-            "-v", f"{stage_dir}:/deps:rw",
             image, *command,
         ]
-        result = _docker(args, timeout=600)
-        output = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
-        if result.returncode != 0:
-            raise RuntimeError(output[-3500:] or "Dependency installation failed.")
+        launched = _docker(args, timeout=45)
+        if launched.returncode != 0:
+            raise RuntimeError((launched.stderr or launched.stdout)[-1500:] or "Could not start dependency builder.")
+
+        waited = _docker(["wait", container_name], timeout=600)
+        logs = _docker(["logs", container_name], timeout=20)
+        output = ((logs.stdout or "") + "\n" + (logs.stderr or "")).strip()
+        if waited.returncode != 0:
+            raise RuntimeError((waited.stderr or waited.stdout)[-1500:] or "Could not wait for dependency build.")
+        try:
+            exit_code = int(waited.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError("Dependency builder returned an invalid exit status.")
+        if exit_code != 0:
+            raise RuntimeError(output[-3500:] or f"Dependency installation exited with status {exit_code}.")
+
+        copied = _docker(["cp", f"{container_name}:/deps/.", str(stage_dir)], timeout=120)
+        if copied.returncode != 0:
+            raise RuntimeError((copied.stderr or copied.stdout)[-1500:] or "Could not save built dependencies.")
         total = _size_bytes(stage_dir)
         if total > MAX_DEPENDENCY_BYTES:
             raise RuntimeError("Installed dependencies exceed the 200 MB project limit.")
+
         if language == "javascript":
             node_mountpoint = project_root / "node_modules"
             if node_mountpoint.is_symlink():
@@ -131,6 +149,7 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
             if node_mountpoint.exists() and (not node_mountpoint.is_dir() or any(node_mountpoint.iterdir())):
                 raise RuntimeError("Remove the existing non-empty node_modules directory before installing packages.")
             node_mountpoint.mkdir(exist_ok=True)
+
         if final_dir.exists():
             shutil.rmtree(final_dir)
         stage_dir.rename(final_dir)
@@ -138,5 +157,6 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
     except subprocess.TimeoutExpired:
         raise RuntimeError("Dependency build timed out after 10 minutes.")
     finally:
+        _docker(["rm", "-f", container_name], timeout=20)
         if stage_dir.exists():
             shutil.rmtree(stage_dir, ignore_errors=True)
