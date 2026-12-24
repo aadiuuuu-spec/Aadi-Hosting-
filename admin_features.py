@@ -34,7 +34,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         CREATE TABLE IF NOT EXISTS subscriptions (
             user_id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS admins (user_id INTEGER PRIMARY KEY);\n        CREATE TABLE IF NOT EXISTS force_join_channels (channel TEXT PRIMARY KEY, invite_link TEXT NOT NULL);\n        CREATE TABLE IF NOT EXISTS audit_log (
+        CREATE TABLE IF NOT EXISTS admins (user_id INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS force_join_channels (channel TEXT PRIMARY KEY, invite_link TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS dependency_requests (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+            chat_id INTEGER NOT NULL, language TEXT NOT NULL, packages TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL,
             action TEXT NOT NULL, target TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
@@ -392,7 +399,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     def manual_install_request(message):
         parts = (message.text or "").split()
         if len(parts) < 2:
-            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\\nUse /files to find your project ID. Leave packages blank to install from requirements.txt, pyproject.toml, or package.json.")
+            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\nUse /files to find your project ID. Leave packages blank to install from requirements.txt, pyproject.toml, or package.json.")
             return
         project_id = parts[1].strip()
         packages = parts[2:]
@@ -429,7 +436,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         package_text = ", ".join(packages) if packages else "Read project dependency manifest"
         bot.send_message(
             admin_id,
-            f"📦 <b>Dependency installation approval</b>\\nProject: <code>{html.escape(project['filename'])}</code> (<code>{project_id}</code>)\\nUser: <code>{project['user_id']}</code>\\nPackages: <code>{html.escape(package_text)}</code>\\nRequest: <code>{request_id}</code>\\n\\nBuild runs in a disposable restricted container with no bot credentials or Docker socket.",
+            f"📦 <b>Dependency installation approval</b>\nProject: <code>{html.escape(project['filename'])}</code> (<code>{project_id}</code>)\nUser: <code>{project['user_id']}</code>\nPackages: <code>{html.escape(package_text)}</code>\nRequest: <code>{request_id}</code>\n\nBuild runs in a disposable restricted container with no bot credentials or Docker socket.",
             reply_markup=keyboard,
         )
         bot.reply_to(message, "🕓 Dependency request sent to the owner for approval.")
