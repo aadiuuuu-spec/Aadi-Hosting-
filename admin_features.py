@@ -7,15 +7,24 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from contextlib import contextmanager
 
 from telebot import types
 
 def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard, upload_dir):
+    @contextmanager
     def connect():
         conn = sqlite3.connect(db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=15000")
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     with connect() as conn:
         conn.executescript("""
