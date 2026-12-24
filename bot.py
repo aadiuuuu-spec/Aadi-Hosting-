@@ -236,7 +236,7 @@ def start(message):
     bot.send_message(message.chat.id, welcome_text, reply_markup=kb, disable_web_page_preview=True)
 
 
-@bot.message_handler(commands=["files"])
+@bot.message_handler(commands=["files", "checkfiles"])
 def list_files(message):
     with db() as conn:
         rows = conn.execute(
@@ -252,6 +252,11 @@ def list_files(message):
             f"📁 <b>{html.escape(row['filename'])}</b>",
             reply_markup=file_keyboard(row["id"]),
         )
+
+
+@bot.message_handler(commands=["uploadfile"])
+def upload_file_prompt(message):
+    bot.reply_to(message, "📤 Send your .py, .js, or validated .zip project as a Telegram document. Every upload is reviewed by the owner before it can run.")
 
 
 @bot.message_handler(content_types=["document"])
