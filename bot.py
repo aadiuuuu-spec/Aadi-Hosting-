@@ -1,4 +1,5 @@
 import html
+import json
 import os
 import io
 import shutil
@@ -11,10 +12,15 @@ import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import telebot
 from telebot import types
 from admin_features import register_admin_features
+from project_workflows import (
+    detect_javascript_packages, detect_python_import_packages,
+    entrypoint_candidates, resolve_entrypoint, validate_project_name,
+)
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
@@ -30,7 +36,7 @@ MAX_UPLOAD_BYTES = 20_000_000
 MAX_PROJECT_FILES = 100
 MAX_PROJECT_UNPACKED_BYTES = 10_000_000
 MAX_PROJECT_FILE_BYTES = 2_000_000
-MAX_FILES_PER_USER = 3
+MAX_FILES_PER_USER = 5
 HOSTING_NETWORK = os.getenv("HOSTING_NETWORK", "bridge").strip()
 if HOSTING_NETWORK == "host":
     raise RuntimeError("HOSTING_NETWORK=host is not permitted; use bridge or an isolated custom network.")
@@ -68,9 +74,31 @@ def init_db():
                 path TEXT NOT NULL,
                 language TEXT NOT NULL,
                 container_id TEXT,
+                project_name TEXT,
+                source_filename TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
+        if "project_name" not in columns:
+            conn.execute("ALTER TABLE files ADD COLUMN project_name TEXT")
+        if "source_filename" not in columns:
+            conn.execute("ALTER TABLE files ADD COLUMN source_filename TEXT")
+        pending_columns = {row[1] for row in conn.execute("PRAGMA table_info(pending_uploads)")}
+        if "project_name" not in pending_columns:
+            conn.execute("ALTER TABLE pending_uploads ADD COLUMN project_name TEXT")
+        if "source_filename" not in pending_columns:
+            conn.execute("ALTER TABLE pending_uploads ADD COLUMN source_filename TEXT")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS upload_wizards (
+                id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+                filename TEXT NOT NULL, path TEXT NOT NULL, language TEXT NOT NULL,
+                project_name TEXT, candidates TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        wizard_columns = {row[1] for row in conn.execute("PRAGMA table_info(upload_wizards)")}
+        if wizard_columns and "project_name" not in wizard_columns:
+            conn.execute("ALTER TABLE upload_wizards ADD COLUMN project_name TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_user_created ON files(user_id, created_at DESC)")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -100,7 +128,7 @@ def ensure_image(image):
             raise RuntimeError(f"Could not prepare runtime image: {detail[-900:]}")
 
 
-def extract_zip_project(data, request_id):
+def extract_zip_project(data, request_id, allow_ambiguous=False):
     """Safely extract a small ZIP project into an isolated per-project directory."""
     project_dir = (UPLOAD_DIR / request_id).resolve()
     if UPLOAD_DIR not in project_dir.parents:
@@ -151,8 +179,10 @@ def extract_zip_project(data, request_id):
             main_file = preferred[0]
         elif len(candidates) == 1:
             main_file = candidates[0]
+        elif allow_ambiguous and candidates:
+            main_file = candidates[0]
         else:
-            raise ValueError("ZIP must contain one clear entry point: main.py, app.py, bot.py, index.js, server.js, or exactly one script.")
+            raise ValueError("ZIP must contain a Python or JavaScript entry point.")
         return main_file, ("python" if main_file.suffix.lower() == ".py" else "javascript")
     except Exception:
         shutil.rmtree(project_dir, ignore_errors=True)
@@ -234,6 +264,7 @@ def file_keyboard(file_id):
         types.InlineKeyboardButton("↻ Restart", callback_data=f"restart:{file_id}"),
         types.InlineKeyboardButton("📄 Logs", callback_data=f"logs:{file_id}"),
     )
+    kb.row(types.InlineKeyboardButton("⚙ Main file", callback_data=f"mainfile:{file_id}"))
     kb.add(types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"))
     return kb
 
@@ -242,7 +273,7 @@ register_admin_features(bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboar
 
 
 
-@bot.message_handler(commands=["start", "help"])
+@bot.message_handler(commands=["start"])
 def start(message):
     """Show a polished welcome screen inspired by the uploaded host bot UI.
 
@@ -289,6 +320,38 @@ def start(message):
     )
 
 
+
+@bot.message_handler(commands=["help"])
+def help_command(message):
+    text = (
+        "📖 <b>Aadi X Host — Help & Guide</b>\n"
+        "────────────────────\n"
+        "📤 <code>/uploadfile</code> — Upload a .py, .js or .zip project\n"
+        "📂 <code>/files</code> — View and manage your projects\n"
+        "📦 <code>/manualinstall PROJECT_ID [packages]</code> — Request project dependencies\n"
+        "✏️ <code>/renameproject PROJECT_ID NEW_NAME</code> — Rename a project\n"
+        "👤 <code>/myinfo</code> — Account and usage details\n"
+        "🏓 <code>/ping</code> — Check bot availability\n"
+        "⚡ <code>/botspeed</code> — Measure Telegram response time\n"
+        "📊 <code>/statistics</code> — Hosting statistics\n"
+        "📢 <code>/updateschannel</code> — Updates channel\n"
+        "📞 <code>/contactowner</code> — Contact the owner\n\n"
+        "📁 <b>Supported formats</b>\n"
+        "🐍 .py · 🟨 .js · 📦 .zip\n"
+        "Every project upload requires owner review. ZIP projects let you select the main entry point."
+    )
+    if message.from_user.id == ADMIN_ID:
+        text += (
+            "\n\n👑 <b>Owner commands</b>\n"
+            "<code>/adminpanel</code> · <code>/pending</code> · <code>/usermanagement</code>\n"
+            "<code>/setlimit</code> · <code>/resetlimit</code> · <code>/ban</code> · <code>/unban</code>\n"
+            "<code>/addsubscription</code> · <code>/removesubscription</code> · <code>/checksubscription</code>\n"
+            "<code>/lockbot</code> · <code>/unlockbot</code> · <code>/runallcode</code> · <code>/stopall</code>\n"
+            "<code>/channeladd</code> · <code>/channelremove</code> · <code>/channels</code> · <code>/broadcast</code>"
+        )
+    bot.reply_to(message, text)
+
+
 @bot.message_handler(commands=["files", "checkfiles"])
 def list_files(message):
     user_id = message.from_user.id
@@ -297,7 +360,7 @@ def list_files(message):
         return
     with db() as conn:
         rows = conn.execute(
-            "SELECT id, filename FROM files WHERE user_id=? ORDER BY created_at DESC",
+            "SELECT id, filename, project_name, source_filename, path FROM files WHERE user_id=? ORDER BY created_at DESC",
             (message.from_user.id,),
         ).fetchall()
     if not rows:
@@ -306,7 +369,10 @@ def list_files(message):
     for row in rows:
         bot.send_message(
             message.chat.id,
-            f"📁 <b>{html.escape(row['filename'])}</b>\n<code>ID: {html.escape(row['id'])}</code>",
+            f"📁 <b>{html.escape(row['project_name'] or row['filename'])}</b>\n"
+            f"▶ Main: <code>{html.escape(Path(row['path']).name)}</code>\n"
+            f"📄 Upload: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\n"
+            f"<code>ID: {html.escape(row['id'])}</code>",
             reply_markup=file_keyboard(row["id"]),
         )
 
@@ -325,14 +391,14 @@ def main_menu_action(message):
     elif action == "📂 Check Files":
         list_files(message)
     else:
-        start(message)
+        help_command(message)
 
 
 @bot.message_handler(content_types=["document"])
 def upload(message):
     doc = message.document
-    filename = Path(doc.file_name or "upload").name
-    suffix = Path(filename).suffix.lower()
+    source_filename = Path(doc.file_name or "upload").name
+    suffix = Path(source_filename).suffix.lower()
     if suffix not in {".py", ".js", ".zip"}:
         bot.reply_to(message, "Send a .py, .js, or validated .zip project.")
         return
@@ -343,11 +409,8 @@ def upload(message):
     user_id = message.from_user.id
     membership_check = getattr(bot, "_aadi_host_check_membership", None)
     if user_id != ADMIN_ID and membership_check and not membership_check(user_id):
-        bot.reply_to(
-            message,
-            "🔐 Join the required channel(s) before uploading your project.",
-            reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
-        )
+        bot.reply_to(message, "🔐 Join the required channel(s) before uploading your project.",
+                     reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)())
         return
     if getattr(bot, "_aadi_host_is_locked", lambda: False)() and user_id != ADMIN_ID:
         bot.reply_to(message, "🔒 Hosting is temporarily locked by the owner.")
@@ -360,57 +423,254 @@ def upload(message):
     with db() as conn:
         approved = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)).fetchone()[0]
         pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)).fetchone()[0]
+        wizard = conn.execute("SELECT COUNT(*) FROM upload_wizards WHERE user_id=?", (user_id,)).fetchone()[0]
+    if wizard:
+        bot.reply_to(message, "You already have an upload setup in progress. Finish it or send /cancel before starting another upload.")
+        return
     if approved + pending >= limit and user_id != ADMIN_ID:
         bot.reply_to(message, f"Project limit reached ({limit}), including pending reviews. Delete a project or contact the owner.")
         return
 
-    target = None
-    request_id = None
+    request_id = uuid.uuid4().hex[:12]
+    project_dir = None
     try:
         info = bot.get_file(doc.file_id)
         data = bot.download_file(info.file_path)
         if len(data) > MAX_UPLOAD_BYTES:
             raise ValueError("File exceeds upload limit.")
-        request_id = uuid.uuid4().hex[:12]
         if suffix == ".zip":
-            target, language = extract_zip_project(data, request_id)
+            target, language = extract_zip_project(data, request_id, allow_ambiguous=True)
+            project_dir = project_root_for(target)
+            candidates = entrypoint_candidates(project_dir)
         else:
             project_dir = (UPLOAD_DIR / request_id).resolve()
             if UPLOAD_DIR not in project_dir.parents:
                 raise ValueError("Invalid project directory.")
             project_dir.mkdir(parents=True, exist_ok=False)
-            safe_ext = ".py" if suffix == ".py" else ".js"
-            target = project_dir / f"main{safe_ext}"
+            target = project_dir / source_filename
             target.write_bytes(data)
             language = "python" if suffix == ".py" else "javascript"
+            candidates = [source_filename]
+        if not candidates:
+            raise ValueError("Project contains no Python or JavaScript entry point.")
         with db() as conn:
             conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
             conn.execute(
-                "INSERT INTO pending_uploads (id,user_id,chat_id,filename,path,language) VALUES (?,?,?,?,?,?)",
-                (request_id, user_id, message.chat.id, filename, str(target), language),
+                "INSERT INTO upload_wizards(id,user_id,chat_id,filename,path,language,candidates) VALUES(?,?,?,?,?,?,?)",
+                (request_id, user_id, message.chat.id, source_filename, str(target), language, json.dumps(candidates)),
             )
-        review = types.InlineKeyboardMarkup()
-        review.row(
-            types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{request_id}"),
-            types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{request_id}"),
+        prompt = bot.reply_to(
+            message,
+            "📁 <b>Choose a project name</b>\n"
+            "Send a name using letters, numbers, _ or - (up to 40 characters).\n"
+            "Send /cancel to abort.",
         )
-        bot.send_message(
-            ADMIN_ID,
-            f"🕓 <b>New hosting approval request</b>\\nFile: <code>{html.escape(filename)}</code>\\nUser: <code>{user_id}</code>\\nLanguage: {language}\\nRequest: <code>{request_id}</code>",
-            reply_markup=review,
-        )
-        bot.reply_to(message, "🕓 Upload received and sent to the owner for approval. You will be notified after review.")
+        bot.register_next_step_handler(prompt, process_upload_project_name, request_id)
     except Exception as exc:
-        if target is not None:
-            project_root = project_root_for(target)
-            if project_root != UPLOAD_DIR:
-                shutil.rmtree(project_root, ignore_errors=True)
-            else:
-                target.unlink(missing_ok=True)
-        if request_id:
-            with db() as conn:
-                conn.execute("DELETE FROM pending_uploads WHERE id=?", (request_id,))
+        if project_dir and project_dir != UPLOAD_DIR:
+            shutil.rmtree(project_dir, ignore_errors=True)
+        with db() as conn:
+            conn.execute("DELETE FROM upload_wizards WHERE id=?", (request_id,))
         bot.reply_to(message, f"Upload failed: <code>{html.escape(str(exc)[:250])}</code>")
+
+
+def _upload_wizard(request_id, user_id):
+    with db() as conn:
+        return conn.execute("SELECT * FROM upload_wizards WHERE id=? AND user_id=?", (request_id, user_id)).fetchone()
+
+
+def _cancel_upload_wizard(request_id, user_id, chat_id):
+    row = _upload_wizard(request_id, user_id)
+    if row:
+        root = project_root_for(row["path"])
+        if root != UPLOAD_DIR and UPLOAD_DIR in root.parents:
+            shutil.rmtree(root, ignore_errors=True)
+        with db() as conn:
+            conn.execute("DELETE FROM upload_wizards WHERE id=? AND user_id=?", (request_id, user_id))
+    bot.send_message(chat_id, "✖ Upload cancelled.")
+
+
+def process_upload_project_name(message, request_id):
+    user_id = message.from_user.id
+    state = _upload_wizard(request_id, user_id)
+    if not state:
+        bot.reply_to(message, "Upload session expired. Please send the file again.")
+        return
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        _cancel_upload_wizard(request_id, user_id, message.chat.id)
+        return
+    try:
+        project_name = validate_project_name(raw)
+    except ValueError as exc:
+        prompt = bot.reply_to(message, html.escape(str(exc)) + "\nSend a different name or /cancel.")
+        bot.register_next_step_handler(prompt, process_upload_project_name, request_id)
+        return
+
+    with db() as conn:
+        duplicate = conn.execute(
+            "SELECT 1 FROM files WHERE user_id=? AND COALESCE(project_name,filename)=? "
+            "UNION ALL SELECT 1 FROM pending_uploads WHERE user_id=? AND COALESCE(project_name,filename)=? LIMIT 1",
+            (user_id, project_name, user_id, project_name),
+        ).fetchone()
+        candidates = json.loads(state["candidates"])
+    if duplicate:
+        prompt = bot.reply_to(message, "That project name already exists. Choose another name or /cancel.")
+        bot.register_next_step_handler(prompt, process_upload_project_name, request_id)
+        return
+
+    if len(candidates) > 1:
+        shown = candidates[:30]
+        listing = "\n".join(f"• <code>{html.escape(item)}</code>" for item in shown)
+        suffix = "\n…more files exist; you may type any exact .py/.js path in the ZIP." if len(candidates) > len(shown) else ""
+        prompt = bot.send_message(
+            message.chat.id,
+            f"✅ Project name: <b>{html.escape(project_name)}</b>\n\n"
+            "📌 <b>Select the main file</b>\n"
+            f"{listing}{suffix}\n\nSend the exact relative path, or /cancel.",
+        )
+        with db() as conn:
+            conn.execute("UPDATE upload_wizards SET project_name=? WHERE id=?", (project_name, request_id))
+        bot.register_next_step_handler(prompt, process_upload_main_file, request_id)
+        return
+    _finish_upload_wizard(message, request_id, project_name, candidates[0])
+
+
+def process_upload_main_file(message, request_id):
+    user_id = message.from_user.id
+    state = _upload_wizard(request_id, user_id)
+    if not state:
+        bot.reply_to(message, "Upload session expired. Please send the file again.")
+        return
+    selected = (message.text or "").strip()
+    if selected.lower() == "/cancel":
+        _cancel_upload_wizard(request_id, user_id, message.chat.id)
+        return
+    try:
+        candidates = json.loads(state["candidates"])
+        root = project_root_for(state["path"])
+        if selected.lower() == "/skip":
+            selected = Path(state["path"]).resolve().relative_to(root).as_posix()
+        target = resolve_entrypoint(root, selected)
+        if selected not in candidates:
+            raise ValueError("Choose one of the project's Python/JavaScript entry points.")
+        language = "python" if target.suffix.lower() == ".py" else "javascript"
+    except (ValueError, OSError) as exc:
+        prompt = bot.reply_to(message, html.escape(str(exc)) + "\nTry again or /cancel.")
+        bot.register_next_step_handler(prompt, process_upload_main_file, request_id)
+        return
+    _finish_upload_wizard(message, request_id, state["project_name"], selected, target=target, language=language)
+
+
+def _finish_upload_wizard(message, request_id, project_name, selected, target=None, language=None):
+    user_id = message.from_user.id
+    state = _upload_wizard(request_id, user_id)
+    if not state:
+        bot.reply_to(message, "Upload session expired. Please send the file again.")
+        return
+    if target is None:
+        target = resolve_entrypoint(project_root_for(state["path"]), selected)
+        language = "python" if target.suffix.lower() == ".py" else "javascript"
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO pending_uploads(id,user_id,chat_id,filename,path,language,project_name,source_filename) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (request_id, user_id, state["chat_id"], project_name, str(target), language, project_name, state["filename"]),
+        )
+        conn.execute("DELETE FROM upload_wizards WHERE id=?", (request_id,))
+    review = types.InlineKeyboardMarkup()
+    review.row(
+        types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{request_id}"),
+        types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{request_id}"),
+    )
+    bot.send_message(
+        ADMIN_ID,
+        "🕓 <b>New hosting approval request</b>\n"
+        f"Project: <code>{html.escape(project_name)}</code>\n"
+        f"File: <code>{html.escape(state['filename'])}</code>\n"
+        f"Main: <code>{html.escape(str(selected))}</code>\n"
+        f"User: <code>{user_id}</code>\nLanguage: {language}\nRequest: <code>{request_id}</code>",
+        reply_markup=review,
+    )
+    bot.reply_to(message, f"🕓 Project <b>{html.escape(project_name)}</b> sent to the owner for approval.")
+
+
+@bot.message_handler(commands=["renameproject"])
+def rename_project(message):
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) != 3:
+        bot.reply_to(message, "Usage: /renameproject PROJECT_ID NEW_NAME")
+        return
+    file_id, raw_name = parts[1], parts[2]
+    try:
+        name = validate_project_name(raw_name)
+    except ValueError as exc:
+        bot.reply_to(message, html.escape(str(exc)))
+        return
+    with db() as conn:
+        row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
+        if not row or (row["user_id"] != message.from_user.id and message.from_user.id != ADMIN_ID):
+            bot.reply_to(message, "Project not found or permission denied.")
+            return
+        duplicate = conn.execute(
+            "SELECT 1 FROM files WHERE user_id=? AND COALESCE(project_name,filename)=? AND id<>? "
+            "UNION ALL SELECT 1 FROM pending_uploads WHERE user_id=? AND COALESCE(project_name,filename)=? LIMIT 1",
+            (row["user_id"], name, file_id, row["user_id"], name),
+        ).fetchone()
+        if duplicate:
+            bot.reply_to(message, "You already have a project with that name.")
+            return
+        conn.execute("UPDATE files SET project_name=? WHERE id=?", (name, file_id))
+    bot.reply_to(message, f"Project renamed to <b>{html.escape(name)}</b>.")
+
+
+@bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("mainfile:"))
+def main_file_actions(call):
+    parts = call.data.split(":")
+    if len(parts) not in {2, 4}:
+        bot.answer_callback_query(call.id, "Invalid main-file action.", show_alert=True)
+        return
+    file_id = parts[1] if len(parts) == 2 else parts[2]
+    with db() as conn:
+        row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
+    is_admin = getattr(bot, "_aadi_host_is_admin", lambda uid: uid == ADMIN_ID)(call.from_user.id)
+    if not row or (row["user_id"] != call.from_user.id and not is_admin):
+        bot.answer_callback_query(call.id, "Project not found or permission denied.", show_alert=True)
+        return
+    project_root = project_root_for(row["path"])
+    candidates = entrypoint_candidates(project_root)
+    if len(parts) == 2:
+        if not candidates:
+            bot.answer_callback_query(call.id, "No Python or JavaScript entry points found.", show_alert=True)
+            return
+        keyboard = types.InlineKeyboardMarkup(row_width=1)
+        for index, candidate in enumerate(candidates[:100]):
+            keyboard.add(types.InlineKeyboardButton(candidate[:60], callback_data=f"mainfile:set:{row['id']}:{index}"))
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, f"Choose a new main file for <b>{html.escape(row['project_name'] or row['filename'])}</b>:", reply_markup=keyboard)
+        return
+    if parts[1] != "set" or not parts[3].isdigit():
+        bot.answer_callback_query(call.id, "Invalid main-file selection.", show_alert=True)
+        return
+    index = int(parts[3])
+    if index >= len(candidates) or index >= 100:
+        bot.answer_callback_query(call.id, "That file option expired. Open the selector again.", show_alert=True)
+        return
+    try:
+        target = resolve_entrypoint(project_root, candidates[index])
+    except ValueError as exc:
+        bot.answer_callback_query(call.id, str(exc), show_alert=True)
+        return
+    try:
+        run_docker(["rm", "-f", f"aadi-host-{row['id']}"])
+    except FileNotFoundError:
+        pass
+    language = "python" if target.suffix.lower() == ".py" else "javascript"
+    shutil.rmtree(DATA_DIR / "dependencies" / row["id"], ignore_errors=True)
+    with db() as conn:
+        conn.execute("UPDATE files SET path=?,language=? WHERE id=?", (str(target), language, row["id"]))
+    bot.answer_callback_query(call.id, "Main file updated.")
+    bot.send_message(call.message.chat.id, f"Main file set to <code>{html.escape(candidates[index])}</code>. Restart the project to apply it.")
 
 
 @bot.callback_query_handler(func=lambda call: True)
@@ -530,7 +790,66 @@ def manage_file(call):
             bot.send_message(call.message.chat.id, error_text)
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    def _send(self, status, payload, content_type="application/json"):
+        body = payload if isinstance(payload, bytes) else (
+            json.dumps(payload).encode("utf-8") if content_type == "application/json" else str(payload).encode("utf-8")
+        )
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/":
+            self._send(200, "I'm ˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼", "text/plain; charset=utf-8")
+            return
+        if self.path == "/health/live":
+            self._send(200, {"ok": True, "service": "Aadi X Host control plane"})
+            return
+        if self.path == "/health/ready":
+            checks = {"database": False, "docker_cli": bool(shutil.which("docker")),
+                      "docker_daemon": False, "project_quota_helper": Path(PROJECT_QUOTA_HELPER).is_file()}
+            try:
+                with db() as conn:
+                    conn.execute("SELECT 1").fetchone()
+                checks["database"] = True
+            except Exception:
+                pass
+            if checks["docker_cli"]:
+                try:
+                    checks["docker_daemon"] = run_docker(["info"], timeout=5).returncode == 0
+                except Exception:
+                    checks["docker_daemon"] = False
+            ready = all(checks.values())
+            self._send(200 if ready else 503, {
+                "ok": ready,
+                "service": "Aadi X Host execution controller",
+                "checks": checks,
+            })
+            return
+        self._send(404, {"ok": False, "error": "not_found"})
+
+    def log_message(self, _format, *_args):
+        return
+
+
+def start_health_server():
+    """Expose liveness separately from full Docker/quota execution readiness."""
+    port = int(os.getenv("PORT", "8080"))
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+        thread = threading.Thread(target=server.serve_forever, name="aadi-host-health", daemon=True)
+        thread.start()
+        return server
+    except OSError as exc:
+        print(f"Health server could not bind port {port}: {exc}")
+        return None
+
+
 if __name__ == "__main__":
     init_db()
+    _health_server = start_health_server()
     print("Aadi Hosting bot started.")
     bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)

@@ -248,12 +248,120 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             kb = types.InlineKeyboardMarkup()
             kb.row(types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{row['id']}"),
                    types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
-            bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
+            bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['project_name'] or row['filename'])}</code>\nSource: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
 
-    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:")))
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:") or c.data.startswith("users:") or c.data.startswith("userpanel:") or c.data.startswith("user:") or c.data.startswith("userprojects:")))
     def admin_callbacks(call):
         if not is_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
+            return
+        if call.data == "users:noop":
+            bot.answer_callback_query(call.id)
+            return
+        if call.data.startswith("users:page:"):
+            try:
+                page = int(call.data.split(":")[2])
+                bot.answer_callback_query(call.id)
+                show_users_page(call.message.chat.id, call.message.message_id, page)
+            except (ValueError, IndexError):
+                bot.answer_callback_query(call.id, "Invalid page.", show_alert=True)
+            return
+        if call.data.startswith("userpanel:"):
+            try:
+                uid = int(call.data.split(":", 1)[1])
+            except ValueError:
+                bot.answer_callback_query(call.id, "Invalid user.", show_alert=True)
+                return
+            with connect() as conn:
+                user = conn.execute("SELECT banned,file_limit FROM user_controls WHERE user_id=?", (uid,)).fetchone()
+                projects = conn.execute("SELECT id,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+                pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+            if not user:
+                bot.answer_callback_query(call.id, "User not found.", show_alert=True)
+                return
+            keyboard = types.InlineKeyboardMarkup(row_width=2)
+            keyboard.row(types.InlineKeyboardButton("📁 Projects", callback_data=f"userprojects:{uid}"),
+                         types.InlineKeyboardButton("💬 Message", callback_data=f"user:message:{uid}"))
+            keyboard.row(types.InlineKeyboardButton("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
+                         types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
+                                                    callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
+            keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
+            limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
+            bot.answer_callback_query(call.id)
+            bot.edit_message_text(
+                f"👤 <b>User profile</b>\nID: <code>{uid}</code>\n"
+                f"Status: {'Banned' if user['banned'] else 'Active'}\n"
+                f"Projects: <b>{len(projects)}/{limit}</b>\nPending uploads: <b>{pending}</b>",
+                call.message.chat.id, call.message.message_id, reply_markup=keyboard,
+            )
+            return
+        if call.data.startswith("userprojects:"):
+            try:
+                uid = int(call.data.split(":", 1)[1])
+            except ValueError:
+                bot.answer_callback_query(call.id, "Invalid user.", show_alert=True)
+                return
+            with connect() as conn:
+                rows = conn.execute("SELECT id,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+            bot.answer_callback_query(call.id)
+            if not rows:
+                bot.send_message(call.message.chat.id, f"No approved projects for <code>{uid}</code>.")
+            else:
+                for row in rows:
+                    bot.send_message(
+                        call.message.chat.id,
+                        f"📁 <b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\n"
+                        f"Owner: <code>{uid}</code> · ID: <code>{row['id']}</code>",
+                        reply_markup=file_keyboard(row["id"]),
+                    )
+            return
+        if call.data.startswith("user:"):
+            parts = call.data.split(":")
+            if len(parts) != 3 or not parts[2].isdigit():
+                bot.answer_callback_query(call.id, "Invalid user action.", show_alert=True)
+                return
+            action, uid = parts[1], int(parts[2])
+            if action in {"ban", "unban"}:
+                with connect() as conn:
+                    conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES(?)", (uid,))
+                    conn.execute("UPDATE user_controls SET banned=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",
+                                 (1 if action == "ban" else 0, uid))
+                    projects = conn.execute("SELECT id FROM files WHERE user_id=?", (uid,)).fetchall()
+                if action == "ban":
+                    for project in projects:
+                        subprocess.run(["docker", "rm", "-f", f"aadi-host-{project['id']}"],
+                                       capture_output=True, text=True, timeout=20, check=False)
+                audit(call.from_user.id, f"user_{action}", uid)
+                bot.answer_callback_query(call.id, "User banned and project containers stopped." if action == "ban" else "User unbanned.")
+                with connect() as conn:
+                    user = conn.execute("SELECT banned,file_limit FROM user_controls WHERE user_id=?", (uid,)).fetchone()
+                    projects_count = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
+                    pending_count = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+                keyboard = types.InlineKeyboardMarkup(row_width=2)
+                keyboard.row(types.InlineKeyboardButton("📁 Projects", callback_data=f"userprojects:{uid}"),
+                             types.InlineKeyboardButton("💬 Message", callback_data=f"user:message:{uid}"))
+                keyboard.row(types.InlineKeyboardButton("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
+                             types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
+                                                        callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
+                keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
+                limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
+                bot.edit_message_text(
+                    f"👤 <b>User profile</b>\nID: <code>{uid}</code>\nStatus: {'Banned' if user['banned'] else 'Active'}\n"
+                    f"Projects: <b>{projects_count}/{limit}</b>\nPending uploads: <b>{pending_count}</b>",
+                    call.message.chat.id, call.message.message_id, reply_markup=keyboard,
+                )
+                return
+            if action == "message":
+                bot.answer_callback_query(call.id)
+                prompt = bot.send_message(call.message.chat.id, f"Send a message to <code>{uid}</code> or /cancel.")
+                bot.register_next_step_handler(prompt, lambda m: send_admin_user_message(m, uid))
+                return
+            if action == "setlimit":
+                bot.answer_callback_query(call.id)
+                prompt = bot.send_message(call.message.chat.id, f"Enter the new project limit for <code>{uid}</code> or /cancel.")
+                bot.register_next_step_handler(prompt, lambda m: set_admin_user_limit(m, uid))
+                return
+            bot.answer_callback_query(call.id, "Unknown user action.", show_alert=True)
             return
         if call.data.startswith("broadcast:"):
             parsed = parse_decision_callback(call.data, "broadcast")
@@ -380,8 +488,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     if row["user_id"] != admin_id and current >= user_limit(row["user_id"]):
                         bot.answer_callback_query(call.id, "User quota reached; increase limit first.", show_alert=True)
                         return
-                    conn.execute("INSERT INTO files(id,user_id,filename,path,language) VALUES(?,?,?,?,?)",
-                                 (row["id"], row["user_id"], row["filename"], row["path"], row["language"]))
+                    conn.execute(
+                        "INSERT INTO files(id,user_id,filename,path,language,project_name,source_filename) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (row["id"], row["user_id"], row["filename"], row["path"], row["language"],
+                         row["project_name"] or row["filename"], row["source_filename"] or row["filename"]),
+                    )
                     text = "✅ Your upload was approved. Use /files to manage it."
                     action = "approve_upload"
                 else:
@@ -404,41 +516,57 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 pass
             bot.answer_callback_query(call.id, "Upload decision saved. Checking dependencies…")
 
-            # Upload approval also authorizes an automatic manifest-based dependency
-            # build. No manifest means no package installation is attempted.
+            # Approval authorizes dependency setup. Existing manifests are preferred;
+            # otherwise imports are discovered statically and built only in the disposable
+            # dependency container (never in the controller's Python/npm environment).
             if decision == "yes":
                 approved_path = Path(row["path"]).resolve()
                 upload_root = Path(upload_dir).resolve()
                 project_root = approved_path.parent
                 while project_root.parent != upload_root and upload_root in project_root.parents:
                     project_root = project_root.parent
-                from dependency_manager import has_dependency_manifest
-                if has_dependency_manifest(project_root, row["language"]):
-                    progress = None
-                    try:
-                        progress = bot.send_message(
+                try:
+                    from dependency_manager import has_dependency_manifest, install_project_dependencies
+                    from project_workflows import (
+                        detect_javascript_packages, detect_python_import_packages,
+                        persist_detected_manifest,
+                    )
+                    detected = (
+                        detect_python_import_packages(project_root)
+                        if row["language"] == "python"
+                        else detect_javascript_packages(project_root)
+                    )
+                    if detected:
+                        persist_detected_manifest(project_root, row["language"], detected)
+                    manifest_present = has_dependency_manifest(project_root, row["language"])
+                    if manifest_present:
+                        bot.send_message(
                             row["chat_id"],
-                            "📦 Upload approved. Dependency manifest detected; installing packages automatically…",
+                            "📦 Upload approved. Building project dependencies in an isolated builder…",
                         )
-                        from dependency_manager import install_project_dependencies
                         result = install_project_dependencies(
                             row["id"], approved_path, row["language"], Path(upload_dir).parent,
                             packages=(), project_root=project_root,
                         )
                         bot.send_message(
                             row["chat_id"],
-                            "✅ Automatic dependency installation completed. Use /files to start or restart the project.\n"
+                            "✅ Dependency setup completed. Use /files to start or restart the project.\n"
                             f"<pre>{html.escape(result[-1800:])}</pre>",
                         )
                         audit(call.from_user.id, "auto_install_dependencies", row["id"])
-                    except Exception as exc:
+                    else:
                         bot.send_message(
                             row["chat_id"],
-                            "⚠️ Upload approved, but automatic dependency installation failed. "
-                            "You can fix the manifest and use /manualinstall again.\n"
-                            f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
+                            "✅ Upload approved. No dependency manifest or third-party imports were detected.",
                         )
-                        audit(call.from_user.id, "auto_install_failed", row["id"])
+                except Exception as exc:
+                    bot.send_message(
+                        row["chat_id"],
+                        "⚠️ Upload approved, but automatic dependency setup failed. "
+                        "Fix the project manifest or use /manualinstall to request packages.\n"
+                        f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
+                    )
+                    audit(call.from_user.id, "auto_install_failed", row["id"])
             try:
                 bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
             except Exception:
@@ -644,14 +772,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
 
 
-    @bot.message_handler(commands=["manualinstall", "install"])
-    def manual_install_request(message):
-        parts = (message.text or "").split()
-        if len(parts) < 2:
-            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\nUse /files to find your project ID. Leave packages blank to install from requirements.txt, pyproject.toml, or package.json.")
-            return
-        project_id = parts[1].strip()
-        packages = parts[2:]
+    def submit_dependency_request(message, project_id, packages):
         if len(packages) > 20:
             bot.reply_to(message, "Maximum 20 packages per request.")
             return
@@ -663,8 +784,18 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             if not project and is_admin(message.from_user.id):
                 project = conn.execute("SELECT * FROM files WHERE id=?", (project_id,)).fetchone()
         if not project:
-            bot.reply_to(message, "Project not found. Use /files and copy the ID shown under your project.")
+            bot.reply_to(message, "Project not found or permission denied.")
             return
+        if not packages:
+            project_path = Path(project["path"]).resolve()
+            upload_root = Path(upload_dir).resolve()
+            project_root = project_path.parent
+            while project_root.parent != upload_root and upload_root in project_root.parents:
+                project_root = project_root.parent
+            from dependency_manager import has_dependency_manifest
+            if not has_dependency_manifest(project_root, project["language"]):
+                bot.reply_to(message, "No dependency manifest found. Specify one or more package names to install.")
+                return
         from dependency_manager import validate_packages
         try:
             packages = validate_packages(project["language"], packages)
@@ -692,10 +823,64 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         package_text = ", ".join(packages) if packages else "Read project dependency manifest"
         bot.send_message(
             admin_id,
-            f"📦 <b>Dependency installation approval</b>\nProject: <code>{html.escape(project['filename'])}</code> (<code>{project_id}</code>)\nUser: <code>{project['user_id']}</code>\nPackages: <code>{html.escape(package_text)}</code>\nRequest: <code>{request_id}</code>\n\nBuild runs in a disposable restricted container with no bot credentials or Docker socket.",
+            f"📦 <b>Dependency installation approval</b>\n"
+            f"Project: <code>{html.escape(project['project_name'] or project['filename'])}</code> (<code>{project_id}</code>)\n"
+            f"User: <code>{project['user_id']}</code>\nPackages: <code>{html.escape(package_text)}</code>\n"
+            f"Request: <code>{request_id}</code>\n\n"
+            "Build runs in a disposable restricted container with no bot credentials or Docker socket.",
             reply_markup=keyboard,
         )
         bot.reply_to(message, "🕓 Dependency request sent to the owner for approval.")
+
+    def manual_install_from_menu(message, project_id):
+        raw = (message.text or "").strip()
+        if raw.lower() == "/cancel":
+            bot.reply_to(message, "Installation request cancelled.")
+            return
+        submit_dependency_request(message, project_id, raw.split())
+
+    @bot.message_handler(commands=["manualinstall", "install"])
+    def manual_install_request(message):
+        parts = (message.text or "").split()
+        if len(parts) < 2:
+            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\nUse /files to select a project. Leave packages blank to use its requirements.txt, pyproject.toml, or package.json.")
+            return
+        submit_dependency_request(message, parts[1].strip(), parts[2:])
+
+    @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() == "📦 Manual Install")
+    def manual_install_menu(message):
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT id,project_name,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC",
+                (message.from_user.id,),
+            ).fetchall()
+        if not rows:
+            bot.reply_to(message, "Upload and get approval for a project before installing dependencies.")
+            return
+        keyboard = types.InlineKeyboardMarkup(row_width=1)
+        for row in rows:
+            label = row["project_name"] or row["filename"]
+            keyboard.add(types.InlineKeyboardButton(
+                f"{label} · {row['language']}",
+                callback_data=f"manualproject:{row['id']}",
+            ))
+        bot.send_message(message.chat.id, "Choose the project to install dependencies for:", reply_markup=keyboard)
+
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data.startswith("manualproject:"))
+    def manual_project_selected(call):
+        project_id = call.data.split(":", 1)[1]
+        with connect() as conn:
+            project = conn.execute("SELECT * FROM files WHERE id=?", (project_id,)).fetchone()
+        if not project or (project["user_id"] != call.from_user.id and not is_admin(call.from_user.id)):
+            bot.answer_callback_query(call.id, "Project not found or permission denied.", show_alert=True)
+            return
+        bot.answer_callback_query(call.id)
+        prompt = bot.send_message(
+            call.message.chat.id,
+            f"📦 Send package names for <b>{html.escape(project['project_name'] or project['filename'])}</b>, separated by spaces.\n"
+            "Leave the message empty to use the project's dependency manifest, or send /cancel.",
+        )
+        bot.register_next_step_handler(prompt, lambda m: manual_install_from_menu(m, project_id))
 
     @bot.message_handler(commands=["addsubscription"])
     def add_subscription(message):
@@ -764,20 +949,17 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         kb.add(types.InlineKeyboardButton("🔄 I have joined", callback_data="join:check"))
         return kb
 
-    @bot.message_handler(commands=["channeladd"])
-    def channel_add(message):
-        if not owner_only(message):
+    def add_channel_from_text(message, raw):
+        parts = (raw or "").split()
+        if len(parts) not in (1, 2):
+            bot.reply_to(message, "Send: @channel [invite_link]")
             return
-        parts = (message.text or "").split()
-        if len(parts) not in (2, 3):
-            bot.reply_to(message, "Usage: /channeladd @channel [invite_link]")
-            return
-        channel = parts[1]
+        channel = parts[0]
         try:
             chat = bot.get_chat(channel)
-            invite = parts[2] if len(parts) == 3 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
+            invite = parts[1] if len(parts) == 2 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
             if not invite:
-                bot.reply_to(message, "Private channels require an invite link: /channeladd CHANNEL_ID INVITE_LINK")
+                bot.reply_to(message, "Private channels require an invite link.")
                 return
             with connect() as conn:
                 conn.execute("INSERT OR REPLACE INTO force_join_channels(channel,invite_link) VALUES(?,?)", (str(chat.id), invite))
@@ -785,6 +967,59 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, f"✅ Force-join channel added: <b>{html.escape(chat.title or channel)}</b>")
         except Exception as exc:
             bot.reply_to(message, f"Could not add channel: <code>{html.escape(str(exc)[:200])}</code>")
+
+    def process_channel_add_prompt(message):
+        if (message.text or "").strip().lower() == "/cancel":
+            bot.reply_to(message, "Channel setup cancelled.")
+            return
+
+        # Also accept a forwarded channel post, matching the original owner workflow.
+        forwarded_chat = getattr(message, "forward_from_chat", None)
+        if forwarded_chat is not None:
+            try:
+                chat = bot.get_chat(forwarded_chat.id)
+                invite = getattr(chat, "invite_link", None)
+                if not invite and getattr(chat, "username", None):
+                    invite = f"https://t.me/{chat.username}"
+                if not invite:
+                    try:
+                        invite = bot.export_chat_invite_link(chat.id)
+                    except Exception:
+                        invite = None
+                if not invite:
+                    bot.reply_to(
+                        message,
+                        "I found the forwarded channel, but cannot obtain an invite link. "
+                        "Make the bot an administrator with invite-link permission, or send "
+                        "@channel for a public channel / channel ID plus invite link for a private one.",
+                    )
+                    return
+                with connect() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO force_join_channels(channel,invite_link) VALUES(?,?)",
+                        (str(chat.id), invite),
+                    )
+                audit(message.from_user.id, "force_join_add_forwarded", chat.id)
+                bot.reply_to(
+                    message,
+                    f"✅ Force-join channel added: <b>{html.escape(chat.title or str(chat.id))}</b>",
+                )
+            except Exception as exc:
+                bot.reply_to(message, f"Could not add forwarded channel: <code>{html.escape(str(exc)[:200])}</code>")
+            return
+
+        add_channel_from_text(message, message.text)
+
+    @bot.message_handler(commands=["channeladd"])
+    def channel_add(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) == 1 or (message.text or "").strip() == "📢 Channel Add":
+            prompt = bot.reply_to(message, "Send the public @channel or private channel ID plus invite link. /cancel to abort.")
+            bot.register_next_step_handler(prompt, process_channel_add_prompt)
+            return
+        add_channel_from_text(message, " ".join(parts[1:]))
 
     @bot.message_handler(commands=["channelremove"])
     def channel_remove(message):
@@ -824,19 +1059,84 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         else:
             bot.answer_callback_query(call.id, "Join every required channel first.", show_alert=True)
 
+    def show_users_page(chat_id, message_id=None, page=0):
+        page_size = 15
+        with connect() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
+            rows = conn.execute(
+                "SELECT user_id,banned,file_limit FROM user_controls ORDER BY updated_at DESC,user_id DESC LIMIT ? OFFSET ?",
+                (page_size, page * page_size),
+            ).fetchall()
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = max(0, min(page, total_pages - 1))
+        keyboard = types.InlineKeyboardMarkup(row_width=1)
+        for row in rows:
+            uid = row["user_id"]
+            with connect() as conn:
+                projects = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
+                pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+            status = "🚫" if row["banned"] else "🟢"
+            limit = row["file_limit"] if row["file_limit"] is not None else user_limit(uid)
+            keyboard.add(types.InlineKeyboardButton(
+                f"{status} {uid} · 📁 {projects}/{limit} · ⏳ {pending}",
+                callback_data=f"userpanel:{uid}",
+            ))
+        nav = []
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("‹", callback_data=f"users:page:{page-1}"))
+        nav.append(types.InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="users:noop"))
+        if page + 1 < total_pages:
+            nav.append(types.InlineKeyboardButton("›", callback_data=f"users:page:{page+1}"))
+        keyboard.row(*nav)
+        text = (
+            "👥 <b>User management</b>\n"
+            f"Registered: <b>{total}</b> · Page <b>{page+1}/{total_pages}</b>\n"
+            "Select a user to view projects, update limits, send a message or change access."
+        )
+        if message_id is None:
+            bot.send_message(chat_id, text, reply_markup=keyboard)
+        else:
+            bot.edit_message_text(text, chat_id, message_id, reply_markup=keyboard)
+
     @bot.message_handler(commands=["usermanagement"])
     def user_management(message):
         if not owner_only(message):
             return
-        with connect() as conn:
-            rows = conn.execute("SELECT user_id,banned,file_limit FROM user_controls ORDER BY updated_at DESC LIMIT 30").fetchall()
-        if not rows:
-            bot.reply_to(message, "No registered users yet.")
+        show_users_page(message.chat.id)
+
+    def send_admin_user_message(message, uid):
+        if message.from_user.id != admin_id:
+            bot.reply_to(message, "Owner only.")
             return
-        lines = ["👥 <b>Recent registered users</b>"]
-        for row in rows:
-            lines.append(f"• <code>{row['user_id']}</code> · {'🚫 banned' if row['banned'] else 'active'} · limit {row['file_limit'] if row['file_limit'] is not None else user_limit(row['user_id'])}")
-        bot.reply_to(message, "\n".join(lines))
+        if (message.text or "").strip().lower() == "/cancel":
+            bot.reply_to(message, "Cancelled.")
+            return
+        try:
+            if message.content_type == "text":
+                bot.send_message(uid, message.text)
+            else:
+                bot.copy_message(uid, message.chat.id, message.message_id)
+            bot.reply_to(message, "Message delivered.")
+        except Exception as exc:
+            bot.reply_to(message, f"Could not deliver message: <code>{html.escape(str(exc)[:200])}</code>")
+
+    def set_admin_user_limit(message, uid):
+        if message.from_user.id != admin_id:
+            bot.reply_to(message, "Owner only.")
+            return
+        raw = (message.text or "").strip()
+        if raw.lower() == "/cancel":
+            bot.reply_to(message, "Cancelled.")
+            return
+        if not raw.isdigit() or not 1 <= int(raw) <= 100:
+            prompt = bot.reply_to(message, "Enter a number from 1 to 100, or /cancel.")
+            bot.register_next_step_handler(prompt, lambda m: set_admin_user_limit(m, uid))
+            return
+        with connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES(?)", (uid,))
+            conn.execute("UPDATE user_controls SET file_limit=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?", (int(raw), uid))
+        audit(message.from_user.id, "set_user_limit", f"{uid}:{raw}")
+        bot.reply_to(message, f"Project limit for <code>{uid}</code> set to <b>{raw}</b>.")
 
     @bot.message_handler(commands=["runallcode"])
     def run_all_projects(message):

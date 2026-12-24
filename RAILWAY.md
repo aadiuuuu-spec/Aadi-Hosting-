@@ -22,4 +22,4 @@ A real Railway migration requires a separate execution worker on infrastructure 
 4. Authenticate worker requests, authorize every project operation against the stored owner, use idempotent job IDs, enforce timeouts and resource limits on the worker, and record job status/audit events.
 5. Add integration tests against a disposable worker before enabling uploads or execution in production.
 
-Until that worker API and worker-side enforcement exist, keep the complete application on a dedicated Linux VPS configured according to the setup instructions in the README. A Railway-only deployment is not a complete hosting deployment.
+The controller exposes `/health/live` for process liveness and `/health/ready` for database, Docker-daemon and quota-helper readiness. On a Railway-only deployment, liveness can succeed while readiness correctly fails because the Docker daemon and host quota helper are absent. Until the worker API and worker-side enforcement exist, keep the complete application on a dedicated Linux VPS configured according to the setup instructions in the README. A Railway-only deployment is not a complete hosting deployment.
