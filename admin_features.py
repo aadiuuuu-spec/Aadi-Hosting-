@@ -615,7 +615,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 project_root = project_root.parent
             entry_path = path.name if project_root == root else path.relative_to(project_root).as_posix()
             container_entry = f"/app/{entry_path}"
-            image, command = (("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys;sys.path[:0]=['/deps','/app'];runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
+            image, command = (("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys,os;sys.path[:0]=['/deps','/app',os.path.dirname(sys.argv[1])];runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
                               if row["language"] == "python"
                               else ("node:22-alpine", ["node", container_entry]))
             try:
