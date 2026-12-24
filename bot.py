@@ -185,7 +185,6 @@ def project_data_dir(file_id):
         capture_output=True, text=True, timeout=20, check=False,
     )
     if result.returncode != 0:
-        shutil.rmtree(path, ignore_errors=True)
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(f"Could not enforce the per-project disk quota: {detail[-700:]}")
     path.chmod(0o700)
