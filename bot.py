@@ -199,6 +199,20 @@ def owned_file(file_id, user_id):
         ).fetchone()
 
 
+def main_menu_keyboard():
+    """Persistent Telegram reply keyboard for the main hosting actions."""
+    kb = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True, is_persistent=True)
+    kb.row(
+        types.KeyboardButton("📤 Upload File"),
+        types.KeyboardButton("📂 Check Files"),
+    )
+    kb.row(
+        types.KeyboardButton("👤 My Account"),
+        types.KeyboardButton("❔ Help"),
+    )
+    return kb
+
+
 def file_keyboard(file_id):
     kb = types.InlineKeyboardMarkup()
     kb.row(
@@ -267,7 +281,7 @@ def start(message):
         types.InlineKeyboardButton("💬 Support", url=SUPPORT_URL),
     )
     kb.add(types.InlineKeyboardButton("👨‍💻 Contact Owner", url="https://t.me/Chocopie_paglu"))
-    bot.send_message(message.chat.id, welcome_text, reply_markup=kb, disable_web_page_preview=True)
+    bot.send_message(message.chat.id, welcome_text, reply_markup=main_menu_keyboard(), disable_web_page_preview=True)\n    bot.send_message(message.chat.id, "Use the menu below to manage your projects.", reply_markup=kb)
 
 
 @bot.message_handler(commands=["files", "checkfiles"])
@@ -295,6 +309,18 @@ def list_files(message):
 @bot.message_handler(commands=["uploadfile"])
 def upload_file_prompt(message):
     bot.reply_to(message, "📤 Send your .py, .js, or validated .zip project as a Telegram document. Every upload is reviewed by the owner before it can run.")
+
+
+@bot.message_handler(func=lambda message: bool(message.text) and message.text.strip() in {"📤 Upload File", "📂 Check Files", "👤 My Account", "❔ Help"})
+def main_menu_action(message):
+    """Route reply-keyboard labels to the same handlers as their slash commands."""
+    action = message.text.strip()
+    if action == "📤 Upload File":
+        upload_file_prompt(message)
+    elif action == "📂 Check Files":
+        list_files(message)
+    else:
+        start(message)
 
 
 @bot.message_handler(content_types=["document"])
