@@ -29,6 +29,7 @@ MAX_PROJECT_FILES = 100
 MAX_PROJECT_UNPACKED_BYTES = 10_000_000
 MAX_PROJECT_FILE_BYTES = 2_000_000
 MAX_FILES_PER_USER = 3
+HOSTING_NETWORK = os.getenv("HOSTING_NETWORK", "bridge")
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -416,7 +417,7 @@ def manage_file(call):
                 mount_args += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
             args = [
                 "run", "-d", "--name", container_name,
-                "--network", "none",
+                "--network", HOSTING_NETWORK,
                 "--memory", "192m", "--memory-swap", "192m",
                 "--cpus", "0.50", "--pids-limit", "48",
                 "--read-only", "--user", "10001:10001",
