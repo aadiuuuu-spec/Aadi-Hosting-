@@ -882,14 +882,19 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     bot._aadi_host_is_locked = locked
     bot._aadi_host_user_limit = user_limit
 
-    def owner_menu_action(message, action):
+    def owner_menu_action(message):
         if not owner_only(message):
             return
-        value = "1" if action == "lock" else "0"
+        value = "0" if locked() else "1"
         with connect() as conn:
             conn.execute("UPDATE bot_settings SET value=? WHERE key='locked'", (value,))
         audit(message.from_user.id, "lock_bot" if value == "1" else "unlock_bot")
-        bot.reply_to(message, "🔒 Uploads locked." if value == "1" else "🔓 Uploads unlocked.")
+        keyboard_factory = getattr(bot, "_aadi_host_main_menu_keyboard", None)
+        bot.send_message(
+            message.chat.id,
+            "🔒 Uploads locked." if value == "1" else "🔓 Uploads unlocked.",
+            reply_markup=keyboard_factory(message.from_user.id) if keyboard_factory else None,
+        )
 
     def subscription_menu(message):
         if not owner_only(message):
@@ -948,10 +953,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         }
         if label == "💳 Subscriptions":
             subscription_menu(message)
-        elif label == "🔒 Lock Bot":
-            owner_menu_action(message, "lock")
-        elif label == "🔓 Unlock Bot":
-            owner_menu_action(message, "unlock")
+        elif label in {"🔒 Lock Bot", "🔓 Unlock Bot"}:
+            owner_menu_action(message)
         else:
             action = actions.get(label)
             if action:
