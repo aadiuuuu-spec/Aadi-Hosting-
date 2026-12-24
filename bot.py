@@ -232,7 +232,7 @@ def start(message):
         "▶ Start • ■ Stop • 📄 View logs • 🗑 Delete\n\n"
         "🛡️ <b>Runtime protection</b>\n"
         "Each script runs in its own restricted Docker container with network access disabled and resource limits applied.\n\n"
-        "<i>ZIP projects support local files and imports. Third-party dependency installation is not enabled yet.</i>"
+        "<i>Use /manualinstall PROJECT_ID to request dependencies. The owner reviews every installation before it runs.</i>"
     )
 
     kb = types.InlineKeyboardMarkup(row_width=2)
