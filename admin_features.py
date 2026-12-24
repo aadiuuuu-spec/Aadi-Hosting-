@@ -136,9 +136,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     @bot.message_handler(commands=["botspeed"])
     def botspeed(message):
         started = time.monotonic()
-        sent = bot.reply_to(message, "⚡ Checking response speed…")
+        sent = bot.reply_to(message, "✦ ᴄʜᴇᴄᴋɪɴɢ ʀᴇsᴘᴏɴsᴇ sᴘᴇᴇᴅ…")
         elapsed = (time.monotonic() - started) * 1000
-        bot.edit_message_text(f"⚡ Telegram response: <b>{elapsed:.0f} ms</b>", message.chat.id, sent.message_id)
+        bot.edit_message_text(
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
+            "⚡ <b>ʙᴏᴛ sᴘᴇᴇᴅ</b>\\n"
+            f"╰➤ ᴛᴇʟᴇɢʀᴀᴍ ʀᴇsᴘᴏɴsᴇ: <b>{elapsed:.0f} ms</b>",
+            message.chat.id, sent.message_id,
+        )
 
     @bot.message_handler(commands=["myinfo"])
     def myinfo(message):
@@ -147,7 +152,17 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             count = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
             sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
-        bot.reply_to(message, f"👤 <b>Your account</b>\nID: <code>{uid}</code>\nProjects: {count}/{user_limit(uid)}\nPending: {pending}\nSubscription: {html.escape(sub['expires_at']) if sub else 'Free'}")
+        bot.reply_to(
+            message,
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
+            "👤 <b>ᴍʏ ᴀᴄᴄᴏᴜɴᴛ</b>\\n"
+            "────────────────────\\n"
+            f"🆔 ɪᴅ: <code>{uid}</code>\\n"
+            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{count}/{user_limit(uid)}</b>\\n"
+            f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\\n"
+            f"💳 ᴘʟᴀɴ: <b>{html.escape(sub['expires_at']) if sub else 'Free'}</b>\\n"
+            "╰────────────────────"
+        )
 
     @bot.message_handler(commands=["statistics"])
     def statistics(message):
@@ -156,15 +171,52 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
-        bot.reply_to(message, f"📊 <b>Aadi X Host statistics</b>\nUsers: {users}\nProjects: {projects}\nPending: {pending}\nBanned: {banned}")
+        bot.reply_to(
+            message,
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
+            "📊 <b>ʜᴏsᴛɪɴɢ sᴛᴀᴛɪsᴛɪᴄs</b>\\n"
+            "────────────────────\\n"
+            f"👥 ᴜsᴇʀs: <b>{users}</b>\\n"
+            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{projects}</b>\\n"
+            f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\\n"
+            f"🚫 ʀᴇsᴛʀɪᴄᴛᴇᴅ: <b>{banned}</b>\\n"
+            "╰────────────────────"
+        )
 
     @bot.message_handler(commands=["updateschannel"])
     def updates(message):
-        bot.reply_to(message, "📢 Updates: https://t.me/Aadixbots")
+        keyboard = types.InlineKeyboardMarkup()
+        keyboard.add(types.InlineKeyboardButton("✦ ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇs", url="https://t.me/Aadixbots"))
+        bot.send_message(
+            message.chat.id,
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
+            "📣 <b>sᴛᴀʏ ɪɴ ᴛʜᴇ ʟᴏᴏᴘ!</b>\\n"
+            "────────────────────\\n"
+            "ɢᴇᴛ ɴᴏᴛɪғɪᴇᴅ ᴀʙᴏᴜᴛ:\\n"
+            "› 🆕 ɴᴇᴡ ғᴇᴀᴛᴜʀᴇs & ᴜᴘᴅᴀᴛᴇs\\n"
+            "› 🐛 ʙᴜɢ ғɪxᴇs & ᴘᴀᴛᴄʜᴇs\\n"
+            "› 📢 ɪᴍᴘᴏʀᴛᴀɴᴛ ᴀɴɴᴏᴜɴᴄᴇᴍᴇɴᴛs\\n\\n"
+            "👇 <i>ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ</i>\\n"
+            "╰────────────────────",
+            reply_markup=keyboard,
+            disable_web_page_preview=True,
+        )
 
     @bot.message_handler(commands=["contactowner"])
     def contact(message):
-        bot.reply_to(message, "💬 Contact owner: https://t.me/Chocopie_paglu")
+        keyboard = types.InlineKeyboardMarkup()
+        keyboard.add(types.InlineKeyboardButton("✦ ᴄᴏɴᴛᴀᴄᴛ ᴏᴡɴᴇʀ", url="https://t.me/Chocopie_paglu"))
+        bot.send_message(
+            message.chat.id,
+            "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\\n"
+            "💬 <b>ᴄᴏɴᴛᴀᴄᴛ & sᴜᴘᴘᴏʀᴛ</b>\\n"
+            "────────────────────\\n"
+            "ɴᴇᴇᴅ ʜᴇʟᴘ ᴡɪᴛʜ ʏᴏᴜʀ ᴘʀᴏᴊᴇᴄᴛ?\\n"
+            "sᴇɴᴅ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴛʜᴇ ᴏᴡɴᴇʀ ᴜsɪɴɢ ᴛʜᴇ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ.\\n"
+            "╰────────────────────",
+            reply_markup=keyboard,
+            disable_web_page_preview=True,
+        )
 
     @bot.message_handler(commands=["admin", "adminpanel"])
     def admin_panel(message):
