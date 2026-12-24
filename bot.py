@@ -222,7 +222,11 @@ def manage_file(call):
             ensure_image(image)
             existing = run_docker(["inspect", "-f", "{{.State.Running}}", container_name])
             if existing.returncode == 0 and existing.stdout.strip() == "true":
-                bot.answer_callback_query(call.id, "Already running.")
+                bot.edit_message_text(
+                    f"▶ <b>{html.escape(row['filename'])}</b> is already running.",
+                    call.message.chat.id,
+                    progress.message_id,
+                )
                 return
             run_docker(["rm", "-f", container_name])
             args = [
@@ -263,7 +267,7 @@ def manage_file(call):
             path.unlink(missing_ok=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
         else:
-            bot.answer_callback_query(call.id, "Unknown action.")
+            bot.send_message(call.message.chat.id, "Unknown action.")
     except Exception as exc:
         error_text = f"Error: <code>{html.escape(str(exc)[:900])}</code>"
         if progress is not None:
