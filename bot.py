@@ -12,6 +12,7 @@ import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import telebot
 from telebot import types
@@ -789,7 +790,7 @@ def manage_file(call):
             bot.send_message(call.message.chat.id, error_text)
 
 
-class HealthHandler(__import__("http.server").server.BaseHTTPRequestHandler):
+class HealthHandler(BaseHTTPRequestHandler):
     def _send(self, status, payload, content_type="application/json"):
         body = payload if isinstance(payload, bytes) else (
             json.dumps(payload).encode("utf-8") if content_type == "application/json" else str(payload).encode("utf-8")
@@ -838,7 +839,7 @@ def start_health_server():
     """Expose liveness separately from full Docker/quota execution readiness."""
     port = int(os.getenv("PORT", "8080"))
     try:
-        server = __import__("http.server").server.ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+        server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
         thread = threading.Thread(target=server.serve_forever, name="aadi-host-health", daemon=True)
         thread.start()
         return server
