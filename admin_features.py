@@ -1,4 +1,5 @@
 import html
+import json
 import os
 import sqlite3
 import shutil
@@ -160,10 +161,54 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                    types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
             bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
 
-    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("adm:")))
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:")))
     def admin_callbacks(call):
         if not is_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
+            return
+        if call.data.startswith("depapproval:"):
+            _, decision, request_id = call.data.split(":", 2)
+            with connect() as conn:
+                request = conn.execute("SELECT * FROM dependency_requests WHERE id=?", (request_id,)).fetchone()
+                if not request:
+                    bot.answer_callback_query(call.id, "Request already processed.", show_alert=True)
+                    return
+                project = conn.execute(
+                    "SELECT * FROM files WHERE id=? AND user_id=?",
+                    (request["project_id"], request["user_id"]),
+                ).fetchone()
+                if decision == "yes" and not project:
+                    bot.answer_callback_query(call.id, "Project no longer exists.", show_alert=True)
+                    return
+                conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
+            if decision == "no":
+                audit(call.from_user.id, "reject_dependency_request", request_id)
+                bot.send_message(request["chat_id"], "✖ Your dependency installation request was rejected.")
+                bot.answer_callback_query(call.id, "Rejected.")
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+                return
+            try:
+                project_path = Path(project["path"]).resolve()
+                upload_root = Path(upload_dir).resolve()
+                if upload_root not in project_path.parents or not project_path.is_file():
+                    raise ValueError("Project files are no longer available.")
+                project_root = project_path.parent
+                while project_root.parent != upload_root and upload_root in project_root.parents:
+                    project_root = project_root.parent
+                from dependency_manager import install_project_dependencies
+                packages = json.loads(request["packages"])
+                result = install_project_dependencies(
+                    project["id"], project_path, project["language"], Path(upload_dir).parent,
+                    packages=packages, project_root=project_root,
+                )
+                audit(call.from_user.id, "approve_dependency_request", request_id)
+                bot.send_message(request["chat_id"], f"✅ Dependencies ready for <code>{html.escape(project['filename'])}</code>. Restart the project from /files to load them.\n<pre>{html.escape(result[-2200:])}</pre>")
+                bot.answer_callback_query(call.id, "Dependencies installed.")
+            except Exception as exc:
+                audit(call.from_user.id, "dependency_build_failed", request_id)
+                bot.send_message(request["chat_id"], f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>")
+                bot.answer_callback_query(call.id, "Build failed.", show_alert=True)
+            bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
             return
         if call.data.startswith("approval:"):
             _, decision, request_id = call.data.split(":", 2)
@@ -343,12 +388,51 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
 
 
-    @bot.message_handler(commands=["manualinstall"])
-    def manual_install_unavailable(message):
-        bot.reply_to(
-            message,
-            "🛡️ Dependency installation is temporarily disabled. Installing arbitrary packages from the bot host is unsafe. A separate restricted build worker is required before this feature can be enabled.",
+    @bot.message_handler(commands=["manualinstall", "install"])
+    def manual_install_request(message):
+        parts = (message.text or "").split()
+        if len(parts) < 2:
+            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\\nUse /files to find your project ID. Leave packages blank to install from requirements.txt, pyproject.toml, or package.json.")
+            return
+        project_id = parts[1].strip()
+        packages = parts[2:]
+        if len(packages) > 20:
+            bot.reply_to(message, "Maximum 20 packages per request.")
+            return
+        with connect() as conn:
+            project = conn.execute(
+                "SELECT * FROM files WHERE id=? AND user_id=?",
+                (project_id, message.from_user.id),
+            ).fetchone()
+            if not project and is_admin(message.from_user.id):
+                project = conn.execute("SELECT * FROM files WHERE id=?", (project_id,)).fetchone()
+        if not project:
+            bot.reply_to(message, "Project not found. Use /files and copy the ID shown under your project.")
+            return
+        from dependency_manager import validate_packages
+        try:
+            packages = validate_packages(project["language"], packages)
+        except ValueError as exc:
+            bot.reply_to(message, html.escape(str(exc)))
+            return
+        request_id = uuid.uuid4().hex[:12]
+        with connect() as conn:
+            conn.execute(
+                "INSERT INTO dependency_requests(id,project_id,user_id,chat_id,language,packages) VALUES(?,?,?,?,?,?)",
+                (request_id, project_id, project["user_id"], message.chat.id, project["language"], json.dumps(packages)),
+            )
+        keyboard = types.InlineKeyboardMarkup()
+        keyboard.row(
+            types.InlineKeyboardButton("✅ Approve install", callback_data=f"depapproval:yes:{request_id}"),
+            types.InlineKeyboardButton("✖ Reject", callback_data=f"depapproval:no:{request_id}"),
         )
+        package_text = ", ".join(packages) if packages else "Read project dependency manifest"
+        bot.send_message(
+            admin_id,
+            f"📦 <b>Dependency installation approval</b>\\nProject: <code>{html.escape(project['filename'])}</code> (<code>{project_id}</code>)\\nUser: <code>{project['user_id']}</code>\\nPackages: <code>{html.escape(package_text)}</code>\\nRequest: <code>{request_id}</code>\\n\\nBuild runs in a disposable restricted container with no bot credentials or Docker socket.",
+            reply_markup=keyboard,
+        )
+        bot.reply_to(message, "🕓 Dependency request sent to the owner for approval.")
 
     @bot.message_handler(commands=["addsubscription"])
     def add_subscription(message):
