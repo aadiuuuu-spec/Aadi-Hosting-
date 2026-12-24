@@ -543,5 +543,6 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     bot._aadi_host_join_keyboard = join_keyboard
 
     # Expose shared policy checks to the main upload handler.
-    bot._aadi_host_is_admin = is_admin\n    bot._aadi_host_is_locked = locked
+    bot._aadi_host_is_admin = is_admin
+    bot._aadi_host_is_locked = locked
     bot._aadi_host_user_limit = user_limit
