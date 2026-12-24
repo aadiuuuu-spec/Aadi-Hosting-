@@ -24,6 +24,8 @@ jobs:
         run: python -m py_compile bot.py admin_features.py dependency_manager.py
       - name: Build Docker image
         run: docker build -t aadi-host-ci .
+      - name: Validate quota deployment scripts
+        run: bash -n deploy/aadi-host-project-quota deploy/install-project-quota.sh
       - name: Verify expected feature modules
         run: |
           python - <<'PY'
