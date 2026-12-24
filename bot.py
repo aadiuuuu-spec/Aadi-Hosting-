@@ -252,7 +252,7 @@ def start(message):
         "▶ Start • ■ Stop • 📄 View logs • 🗑 Delete\n\n"
         "🛡️ <b>Runtime protection</b>\n"
         "Each script runs in its own restricted Docker container with resource limits and operator-configured network access.\n\n"
-        "<i>Use /manualinstall PROJECT_ID to request dependencies. The owner reviews every installation before it runs.</i>"
+        "<i>Dependencies in project manifests are installed automatically after upload approval. Use /manualinstall PROJECT_ID for additional packages.</i>"
     )
 
     kb = types.InlineKeyboardMarkup(row_width=2)
