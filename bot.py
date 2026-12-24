@@ -24,6 +24,7 @@ OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
 PROJECT_DATA_DIR = DATA_DIR / "project_data"
+PROJECT_QUOTA_HELPER = "/usr/local/sbin/aadi-host-project-quota"
 DB_PATH = DATA_DIR / "hosting.db"
 MAX_UPLOAD_BYTES = 20_000_000
 MAX_PROJECT_FILES = 100
@@ -177,8 +178,16 @@ def project_data_dir(file_id):
     if PROJECT_DATA_DIR.resolve() not in path.parents:
         raise ValueError("Invalid project data path.")
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Runtime containers use the dedicated controller service UID/GID. This
-    # keeps the bind mount writable without making the directory world-accessible.
+    # A root-owned, narrowly scoped helper applies an actual filesystem
+    # project quota. Fail closed: never start an unmetered writable data mount.
+    result = subprocess.run(
+        ["sudo", "-n", PROJECT_QUOTA_HELPER, str(file_id)],
+        capture_output=True, text=True, timeout=20, check=False,
+    )
+    if result.returncode != 0:
+        shutil.rmtree(path, ignore_errors=True)
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(f"Could not enforce the per-project disk quota: {detail[-700:]}")
     path.chmod(0o700)
     return path
 
