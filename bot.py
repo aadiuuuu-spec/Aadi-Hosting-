@@ -220,12 +220,13 @@ def start(message):
         f"📁 Projects: <b>{project_count} / {MAX_FILES_PER_USER}</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         "⚡ <b>GET STARTED</b>\n"
-        "📤 Send a <code>.py</code> or <code>.js</code> file to upload it.\n"
+        "📤 Send a <code>.py</code>, <code>.js</code> or <code>.zip</code> project.\n"
+        "🕓 The owner must approve every upload before it can run.\n"
         "📂 Use /files to manage your projects.\n"
         "▶ Start • ■ Stop • 📄 View logs • 🗑 Delete\n\n"
         "🛡️ <b>Runtime protection</b>\n"
         "Each script runs in its own restricted Docker container with network access disabled and resource limits applied.\n\n"
-        "<i>Tip: this MVP supports standalone scripts using the language standard library.</i>"
+        "<i>ZIP projects support local files and imports. Third-party dependency installation is not enabled yet.</i>"
     )
 
     kb = types.InlineKeyboardMarkup(row_width=2)
