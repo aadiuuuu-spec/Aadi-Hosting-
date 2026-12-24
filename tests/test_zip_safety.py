@@ -21,6 +21,19 @@ class ZipProjectValidationTests(unittest.TestCase):
                 archive.writestr(name, content)
         return stream.getvalue()
 
+    def test_project_data_directory_is_persistent_and_private(self):
+        project_id = "abcdef123456"
+        first = host_bot.project_data_dir(project_id)
+        second = host_bot.project_data_dir(project_id)
+        self.assertEqual(first, second)
+        self.assertEqual(first.parent, host_bot.PROJECT_DATA_DIR)
+        self.assertTrue(first.is_dir())
+        self.assertEqual(first.stat().st_mode & 0o777, 0o700)
+
+    def test_project_data_directory_rejects_invalid_ids(self):
+        with self.assertRaises(ValueError):
+            host_bot.project_data_dir("../outside")
+
     def test_valid_project_extracts_main_file_and_supporting_files(self):
         request_id = "testvalid001"
         main, language = host_bot.extract_zip_project(
