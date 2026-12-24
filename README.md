@@ -13,7 +13,7 @@ A Telegram-based Python and JavaScript script manager.
 - Start, stop, restart, view recent logs, and delete
 - ZIP project support with bounded extraction and nested entry points
 - Owner-approved Python and Node.js dependency builds
-- CPU, memory, process-count, read-only source, and isolated persistent `/data` storage for each script; network mode is operator-configurable
+- CPU, memory, process-count, read-only source, hard-quota persistent `/data` storage for each script; network mode is operator-configurable
 - SQLite metadata storage
 - Bot token and admin ID supplied through environment variables
 
@@ -50,12 +50,12 @@ Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or
 ### Run continuously with systemd
 
 1. Copy the repository to `/opt/aadi-hosting`.
-2. Create a dedicated Linux service account and grant it Docker access. **Membership in the Docker group is effectively root-level access.** Use a dedicated VPS and do not grant this account access to unrelated sensitive files.
-3. Copy `deploy/aadi-hosting.service` to `/etc/systemd/system/aadi-hosting.service`.
-4. Create `/etc/aadi-hosting.env` with `BOT_TOKEN`, `ADMIN_ID`, and `DATA_DIR=/opt/aadi-hosting/data`. Set permissions to `600` and ownership to the service account.
-5. Create the data directory and give it to the service account.
-6. Create the virtual environment in `/opt/aadi-hosting/.venv`, install requirements, then run `sudo systemctl daemon-reload && sudo systemctl enable --now aadi-hosting`.
-7. Check status and logs with `sudo systemctl status aadi-hosting` and `sudo journalctl -u aadi-hosting -f`.
+2. Create a dedicated Linux service account and grant it Docker access. **Membership in the Docker group is effectively root-level access.** Use a dedicated VPS and do not grant this account access to unrelated sensitive files.\n3. Enable filesystem project quotas on the filesystem containing `/opt/aadi-hosting/data` (XFS: mount with `prjquota`; ext4: enable the `project` feature and mount with `prjquota`). The quota helper supports only XFS and ext4 with project quotas enabled.\n4. Install the narrowly scoped root helper: `sudo deploy/install-project-quota.sh /opt/aadi-hosting/data aadi-hosting`. It configures a 128 MiB and 20,000-inode hard limit per project and grants only the helper command through sudoers.
+5. Copy `deploy/aadi-hosting.service` to `/etc/systemd/system/aadi-hosting.service`.
+6. Create `/etc/aadi-hosting.env` with `BOT_TOKEN`, `ADMIN_ID`, and `DATA_DIR=/opt/aadi-hosting/data`. Set permissions to `600` and ownership to the service account.
+7. Create the data directory and give it to the service account.
+8. Create the virtual environment in `/opt/aadi-hosting/.venv`, install requirements, then run `sudo systemctl daemon-reload && sudo systemctl enable --now aadi-hosting`.
+9. Check status and logs with `sudo systemctl status aadi-hosting` and `sudo journalctl -u aadi-hosting -f`.
 
 Do not put real bot tokens in GitHub, README files, screenshots, or chat messages.
 
@@ -65,15 +65,15 @@ The account running the bot must have permission to access the Docker daemon. **
 
 Uploaded programs and package build scripts are untrusted. Runtime containers use resource limits, a read-only root filesystem, a non-root UID, dropped Linux capabilities, and no-new-privileges. Their network is configurable with `HOSTING_NETWORK` (default `bridge`) so hosted bots can call Telegram and external APIs. The bot controller itself is trusted and must be protected.
 
-This is a baseline, not a perfect sandbox. For public multi-user hosting, run the controller and build worker on a dedicated worker host/VM, use stronger isolation (for example, microVMs), disk quotas, audit logs, rate limits, and operational monitoring. Apply host firewall egress rules to block loopback, private/LAN, link-local, and cloud-metadata destinations while allowing only required public services. Docker bridge networking alone is not an egress security policy. Do not expose Docker socket access, bot tokens, or controller files to uploaded workloads.
+This is a baseline, not a perfect sandbox. For public multi-user hosting, run the controller and build worker on a dedicated worker host/VM, use stronger isolation (for example, microVMs), audit logs, rate limits, and operational monitoring. Apply host firewall egress rules to block loopback, private/LAN, link-local, and cloud-metadata destinations while allowing only required public services. Docker bridge networking alone is not an egress security policy. Do not expose Docker socket access, bot tokens, or controller files to uploaded workloads.
 
 ## Current limitations
 
 - Python and JavaScript entry points are supported; ZIP projects can include local modules and assets.
-- Each project has a persistent writable `/data` directory, separate from read-only source and dependencies. Configure a filesystem-level quota on `DATA_DIR/project_data` before public multi-user use; the app does not currently enforce a hard per-project disk quota.
+- Each project has a persistent writable `/data` directory with a hard 128 MiB and 20,000-inode filesystem project quota. Project startup fails closed if quota enforcement is not configured or supported.
 - Build and runtime images are downloaded on first use.
 - Dependency builds require outbound network access to package registries.
-- This MVP is not production-ready for untrusted public traffic.
+- This MVP is not production-ready for untrusted public traffic. The quota installer requires root and a filesystem mounted with project quota support.
 
 
 ## Owner review and account controls
@@ -112,7 +112,7 @@ When the owner approves an upload, the bot automatically detects `requirements.t
 - Node.js: `package.json` and optional `package-lock.json`, plus explicitly requested packages.
 - At most 20 manually named packages per request.
 - Builds have a 10-minute timeout, 512 MB memory limit, 1 CPU, 128 process limit, and 200 MB installed-dependency cap.
-- Project source is mounted read-only; only a fresh staging dependency directory is writable. Runtime data is written separately under `/data`.
+- Project source is mounted read-only; only a fresh staging dependency directory is writable. Runtime data is written separately under `/data`, capped at 128 MiB and 20,000 inodes per project by filesystem project quotas.
 - Build containers are disposable, run as non-root, drop capabilities, and receive no bot token, application secrets, or Docker socket.
 - On success, the staged dependencies are attached read-only to the project's runtime container. Restart the project to load them.\n- Each runtime gets a project-specific persistent `/data` mount for SQLite databases, sessions, downloads, and other writable application data. Source remains read-only.
 
@@ -120,4 +120,4 @@ Package build scripts execute third-party code. The builder has outbound access 
 
 ## Deliberate security boundary
 
-The uploaded archive's broad host-process execution and unrestricted host package installation are not used. User programs and dependency builds run only inside restricted Docker containers. Approval is an administrative gate, not a sandbox. This project is still an MVP and needs a dedicated worker, egress firewalling, disk quotas, and stronger isolation before being exposed as a public multi-tenant hosting service.
+The uploaded archive's broad host-process execution and unrestricted host package installation are not used. User programs and dependency builds run only inside restricted Docker containers. Approval is an administrative gate, not a sandbox. This project is still an MVP and needs a dedicated worker, egress firewalling, and stronger isolation before being exposed as a public multi-tenant hosting service.
