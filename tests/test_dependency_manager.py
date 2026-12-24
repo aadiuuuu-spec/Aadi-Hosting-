@@ -1,6 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from dependency_manager import validate_packages
+from dependency_manager import install_project_dependencies, validate_packages
 
 
 class DependencyValidationTests(unittest.TestCase):
@@ -26,6 +28,14 @@ class DependencyValidationTests(unittest.TestCase):
     def test_rejects_more_than_twenty_packages(self):
         with self.assertRaises(ValueError):
             validate_packages("python", [f"package{i}" for i in range(21)])
+
+
+    def test_rejects_unsafe_project_id_before_docker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "main.py"
+            project.write_text("print('ok')", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                install_project_dependencies("../outside", project, "python", directory, ["requests"])
 
     def test_rejects_unknown_language(self):
         with self.assertRaises(ValueError):
