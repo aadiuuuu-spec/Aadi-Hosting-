@@ -14,6 +14,7 @@ from pathlib import Path
 
 import telebot
 from telebot import types
+from admin_features import register_admin_features
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
@@ -184,6 +185,10 @@ def file_keyboard(file_id):
     kb.add(types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"))
     return kb
 
+# Register administrative handlers before the catch-all project callback handler.
+register_admin_features(bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboard, UPLOAD_DIR)
+
+
 
 @bot.message_handler(commands=["start", "help"])
 def start(message):
@@ -255,7 +260,7 @@ def list_files(message):
     for row in rows:
         bot.send_message(
             message.chat.id,
-            f"📁 <b>{html.escape(row['filename'])}</b>",
+            f"📁 <b>{html.escape(row['filename'])}</b>\n<code>ID: {html.escape(row['id'])}</code>",
             reply_markup=file_keyboard(row["id"]),
         )
 
@@ -384,7 +389,7 @@ def manage_file(call):
             entry_path = path.name if project_root == UPLOAD_DIR else path.relative_to(project_root).as_posix()
             container_entry = f"/app/{entry_path}"
             image, command = (
-                ("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys;sys.path.insert(0,'/app');runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
+                ("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys;sys.path[:0]=['/deps','/app'];runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
                 if row["language"] == "python"
                 else ("node:22-alpine", ["node", container_entry])
             )
@@ -404,6 +409,11 @@ def manage_file(call):
                 if project_root == UPLOAD_DIR
                 else ["-v", f"{project_root}:/app:ro"]
             )
+            dependency_dir = DATA_DIR / "dependencies" / file_id
+            if dependency_dir.is_dir() and row["language"] == "python":
+                mount_args += ["-v", f"{dependency_dir}:/deps:ro"]
+            elif (dependency_dir / "node_modules").is_dir() and row["language"] == "javascript":
+                mount_args += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
             args = [
                 "run", "-d", "--name", container_name,
                 "--network", "none",
