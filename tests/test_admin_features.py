@@ -50,6 +50,37 @@ class AdminCallbackRoutingTests(unittest.TestCase):
             self.assertFalse(callback_filter(type("Call", (), {"data": None})()))
 
 
+    def test_user_management_and_manual_install_callbacks_are_registered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot = FakeBot()
+            register_admin_features(
+                bot,
+                str(Path(tmp) / "hosting.db"),
+                admin_id=12345,
+                default_limit=5,
+                file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+            )
+
+            def is_routed(data):
+                call = type("Call", (), {"data": data})()
+                return any(callback_filter(call) for callback_filter in bot.callback_filters)
+
+            for data in (
+                "users:page:1",
+                "users:noop",
+                "userpanel:12345",
+                "userprojects:12345",
+                "user:ban:12345",
+                "user:unban:12345",
+                "user:message:12345",
+                "user:setlimit:12345",
+                "manualproject:0123456789ab",
+            ):
+                with self.subTest(data=data):
+                    self.assertTrue(is_routed(data))
+
+
 class AdminDecisionPayloadTests(unittest.TestCase):
     def test_accepts_only_expected_yes_no_actions_with_opaque_ids(self):
         self.assertEqual(
