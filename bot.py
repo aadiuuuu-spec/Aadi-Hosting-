@@ -391,7 +391,10 @@ def upload(message):
         approved = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)).fetchone()[0]
         pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)).fetchone()[0]
         wizard = conn.execute("SELECT COUNT(*) FROM upload_wizards WHERE user_id=?", (user_id,)).fetchone()[0]
-    if approved + pending + wizard >= limit and user_id != ADMIN_ID:
+    if wizard:
+        bot.reply_to(message, "You already have an upload setup in progress. Finish it or send /cancel before starting another upload.")
+        return
+    if approved + pending >= limit and user_id != ADMIN_ID:
         bot.reply_to(message, f"Project limit reached ({limit}), including pending reviews. Delete a project or contact the owner.")
         return
 
@@ -594,7 +597,8 @@ def main_file_actions(call):
     file_id = parts[1] if len(parts) == 2 else parts[2]
     with db() as conn:
         row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
-    if not row or (row["user_id"] != call.from_user.id and call.from_user.id != ADMIN_ID):
+    is_admin = getattr(bot, "_aadi_host_is_admin", lambda uid: uid == ADMIN_ID)(call.from_user.id)
+    if not row or (row["user_id"] != call.from_user.id and not is_admin):
         bot.answer_callback_query(call.id, "Project not found or permission denied.", show_alert=True)
         return
     project_root = project_root_for(row["path"])
