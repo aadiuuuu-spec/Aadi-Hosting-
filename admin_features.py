@@ -39,7 +39,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         CREATE TABLE IF NOT EXISTS dependency_requests (
             id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL,
             chat_id INTEGER NOT NULL, language TEXT NOT NULL, packages TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL,
@@ -176,7 +176,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if call.data.startswith("depapproval:"):
             _, decision, request_id = call.data.split(":", 2)
             with connect() as conn:
-                request = conn.execute("SELECT * FROM dependency_requests WHERE id=?", (request_id,)).fetchone()
+                request = conn.execute("SELECT * FROM dependency_requests WHERE id=? AND status='pending'", (request_id,)).fetchone()
                 if not request:
                     bot.answer_callback_query(call.id, "Request already processed.", show_alert=True)
                     return
@@ -187,7 +187,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 if decision == "yes" and not project:
                     bot.answer_callback_query(call.id, "Project no longer exists.", show_alert=True)
                     return
-                conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
+                if decision == "no":
+                    conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
+                else:
+                    conn.execute("UPDATE dependency_requests SET status='building' WHERE id=?", (request_id,))
             if decision == "no":
                 audit(call.from_user.id, "reject_dependency_request", request_id)
                 bot.send_message(request["chat_id"], "✖ Your dependency installation request was rejected.")
@@ -208,10 +211,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     project["id"], project_path, project["language"], Path(upload_dir).parent,
                     packages=packages, project_root=project_root,
                 )
+                with connect() as conn:
+                    conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
                 audit(call.from_user.id, "approve_dependency_request", request_id)
                 bot.send_message(request["chat_id"], f"✅ Dependencies ready for <code>{html.escape(project['filename'])}</code>. Restart the project from /files to load them.\n<pre>{html.escape(result[-2200:])}</pre>")
                 bot.answer_callback_query(call.id, "Dependencies installed.")
             except Exception as exc:
+                with connect() as conn:
+                    conn.execute("UPDATE dependency_requests SET status='failed' WHERE id=?", (request_id,))
                 audit(call.from_user.id, "dependency_build_failed", request_id)
                 bot.send_message(request["chat_id"], f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>")
                 bot.answer_callback_query(call.id, "Build failed.", show_alert=True)
@@ -424,6 +431,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             return
         request_id = uuid.uuid4().hex[:12]
         with connect() as conn:
+            pending = conn.execute(
+                "SELECT 1 FROM dependency_requests WHERE project_id=? AND status IN ('pending','building')",
+                (project_id,),
+            ).fetchone()
+            if pending:
+                bot.reply_to(message, "A dependency request for this project is already awaiting review or installation.")
+                return
             conn.execute(
                 "INSERT INTO dependency_requests(id,project_id,user_id,chat_id,language,packages) VALUES(?,?,?,?,?,?)",
                 (request_id, project_id, project["user_id"], message.chat.id, project["language"], json.dumps(packages)),
