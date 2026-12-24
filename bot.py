@@ -789,7 +789,66 @@ def manage_file(call):
             bot.send_message(call.message.chat.id, error_text)
 
 
+class HealthHandler(__import__("http.server").server.BaseHTTPRequestHandler):
+    def _send(self, status, payload, content_type="application/json"):
+        body = payload if isinstance(payload, bytes) else (
+            json.dumps(payload).encode("utf-8") if content_type == "application/json" else str(payload).encode("utf-8")
+        )
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/":
+            self._send(200, "I'm ˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼", "text/plain; charset=utf-8")
+            return
+        if self.path == "/health/live":
+            self._send(200, {"ok": True, "service": "Aadi X Host control plane"})
+            return
+        if self.path == "/health/ready":
+            checks = {"database": False, "docker_cli": bool(shutil.which("docker")),
+                      "docker_daemon": False, "project_quota_helper": Path(PROJECT_QUOTA_HELPER).is_file()}
+            try:
+                with db() as conn:
+                    conn.execute("SELECT 1").fetchone()
+                checks["database"] = True
+            except Exception:
+                pass
+            if checks["docker_cli"]:
+                try:
+                    checks["docker_daemon"] = run_docker(["info"], timeout=5).returncode == 0
+                except Exception:
+                    checks["docker_daemon"] = False
+            ready = all(checks.values())
+            self._send(200 if ready else 503, {
+                "ok": ready,
+                "service": "Aadi X Host execution controller",
+                "checks": checks,
+            })
+            return
+        self._send(404, {"ok": False, "error": "not_found"})
+
+    def log_message(self, _format, *_args):
+        return
+
+
+def start_health_server():
+    """Expose liveness separately from full Docker/quota execution readiness."""
+    port = int(os.getenv("PORT", "8080"))
+    try:
+        server = __import__("http.server").server.ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+        thread = threading.Thread(target=server.serve_forever, name="aadi-host-health", daemon=True)
+        thread.start()
+        return server
+    except OSError as exc:
+        print(f"Health server could not bind port {port}: {exc}")
+        return None
+
+
 if __name__ == "__main__":
     init_db()
+    _health_server = start_health_server()
     print("Aadi Hosting bot started.")
     bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
