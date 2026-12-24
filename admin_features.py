@@ -2,6 +2,7 @@ import html
 import os
 import sqlite3
 import shutil
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -32,7 +33,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         CREATE TABLE IF NOT EXISTS subscriptions (
             user_id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS audit_log (
+        CREATE TABLE IF NOT EXISTS force_join_channels (channel TEXT PRIMARY KEY, invite_link TEXT NOT NULL);\n        CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL,
             action TEXT NOT NULL, target TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
@@ -330,6 +331,170 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, "No subscription found.")
             return
         bot.reply_to(message, f"Subscription expiry: <code>{html.escape(row['expires_at'])}</code>")
+
+
+    def member_of_required_channels(uid):
+        with connect() as conn:
+            channels = conn.execute("SELECT channel FROM force_join_channels").fetchall()
+        for item in channels:
+            try:
+                status = bot.get_chat_member(item["channel"], uid).status
+                if status not in ("creator", "administrator", "member"):
+                    return False
+            except Exception:
+                return False
+        return True
+
+    def join_keyboard():
+        kb = types.InlineKeyboardMarkup()
+        with connect() as conn:
+            channels = conn.execute("SELECT channel,invite_link FROM force_join_channels").fetchall()
+        for item in channels:
+            kb.add(types.InlineKeyboardButton("📢 Join channel", url=item["invite_link"]))
+        kb.add(types.InlineKeyboardButton("🔄 I have joined", callback_data="join:check"))
+        return kb
+
+    @bot.message_handler(commands=["channeladd"])
+    def channel_add(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) not in (2, 3):
+            bot.reply_to(message, "Usage: /channeladd @channel [invite_link]")
+            return
+        channel = parts[1]
+        try:
+            chat = bot.get_chat(channel)
+            invite = parts[2] if len(parts) == 3 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
+            if not invite:
+                bot.reply_to(message, "Private channels require an invite link: /channeladd CHANNEL_ID INVITE_LINK")
+                return
+            with connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO force_join_channels(channel,invite_link) VALUES(?,?)", (str(chat.id), invite))
+            audit(message.from_user.id, "force_join_add", chat.id)
+            bot.reply_to(message, f"✅ Force-join channel added: <b>{html.escape(chat.title or channel)}</b>")
+        except Exception as exc:
+            bot.reply_to(message, f"Could not add channel: <code>{html.escape(str(exc)[:200])}</code>")
+
+    @bot.message_handler(commands=["channelremove"])
+    def channel_remove(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2:
+            bot.reply_to(message, "Usage: /channelremove @channel_or_chat_id")
+            return
+        channel = parts[1]
+        try:
+            chat = bot.get_chat(channel)
+            channel_id = str(chat.id)
+        except Exception:
+            channel_id = channel
+        with connect() as conn:
+            conn.execute("DELETE FROM force_join_channels WHERE channel=?", (channel_id,))
+        audit(message.from_user.id, "force_join_remove", channel_id)
+        bot.reply_to(message, "✅ Force-join channel removed.")
+
+    @bot.message_handler(commands=["channels"])
+    def channel_list(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT channel,invite_link FROM force_join_channels ORDER BY channel").fetchall()
+        if not rows:
+            bot.reply_to(message, "No force-join channels configured.")
+            return
+        bot.reply_to(message, "\n".join(f"• <code>{html.escape(r['channel'])}</code> — {html.escape(r['invite_link'])}" for r in rows))
+
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data == "join:check")
+    def join_check_callback(call):
+        if member_of_required_channels(call.from_user.id):
+            bot.answer_callback_query(call.id, "Membership verified.")
+            bot.send_message(call.message.chat.id, "✅ Membership verified. You can upload your project now.")
+        else:
+            bot.answer_callback_query(call.id, "Join every required channel first.", show_alert=True)
+
+    @bot.message_handler(commands=["usermanagement"])
+    def user_management(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT user_id,banned,file_limit FROM user_controls ORDER BY updated_at DESC LIMIT 30").fetchall()
+        if not rows:
+            bot.reply_to(message, "No registered users yet.")
+            return
+        lines = ["👥 <b>Recent registered users</b>"]
+        for row in rows:
+            lines.append(f"• <code>{row['user_id']}</code> · {'🚫 banned' if row['banned'] else 'active'} · limit {row['file_limit'] if row['file_limit'] is not None else user_limit(row['user_id'])}")
+        bot.reply_to(message, "\n".join(lines))
+
+    @bot.message_handler(commands=["runallcode"])
+    def run_all_projects(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT * FROM files ORDER BY created_at ASC").fetchall()
+        started = skipped = failed = 0
+        root = Path(upload_dir).resolve()
+        for row in rows:
+            path = Path(row["path"]).resolve()
+            if not path.is_file() or root not in path.parents:
+                skipped += 1
+                continue
+            name = f"aadi-host-{row['id']}"
+            image, command = (("python:3.12-alpine", ["python", "-I", f"/app/{path.name}"])
+                              if row["language"] == "python"
+                              else ("node:22-alpine", ["node", f"/app/{path.name}"]))
+            try:
+                check = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name], capture_output=True, text=True, timeout=10)
+                if check.returncode == 0 and check.stdout.strip() == "true":
+                    skipped += 1
+                    continue
+                image_check = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True, timeout=10)
+                if image_check.returncode != 0:
+                    pull = subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=180)
+                    if pull.returncode != 0:
+                        failed += 1
+                        continue
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=15)
+                mount = (["-v", f"{path}:/app/{path.name}:ro"] if path.parent == root
+                         else ["-v", f"{path.parent}:/app:ro"])
+                args = ["docker", "run", "-d", "--name", name, "--network", "none",
+                        "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
+                        "--pids-limit", "48", "--read-only", "--user", "10001:10001",
+                        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                        "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
+                        "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", *mount, image, *command]
+                result = subprocess.run(args, capture_output=True, text=True, timeout=90)
+                if result.returncode == 0:
+                    started += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+        audit(message.from_user.id, "run_all_projects", f"started={started},skipped={skipped},failed={failed}")
+        bot.reply_to(message, f"▶ Run-all complete\nStarted: {started}\nAlready running/skipped: {skipped}\nFailed: {failed}")
+
+    @bot.message_handler(commands=["stopall"])
+    def stop_all_projects(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT id FROM files").fetchall()
+        stopped = failed = 0
+        for row in rows:
+            try:
+                result = subprocess.run(["docker", "rm", "-f", f"aadi-host-{row['id']}"], capture_output=True, text=True, timeout=20)
+                if result.returncode in (0, 1):
+                    stopped += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+        audit(message.from_user.id, "stop_all_projects", f"stopped={stopped},failed={failed}")
+        bot.reply_to(message, f"■ Stop-all complete\nStopped: {stopped}\nFailed: {failed}")
+
+    bot._aadi_host_check_membership = member_of_required_channels
 
     # Expose shared policy checks to the main upload handler.
     bot._aadi_host_is_locked = locked
