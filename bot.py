@@ -580,8 +580,9 @@ def rename_project(message):
             bot.reply_to(message, "Project not found or permission denied.")
             return
         duplicate = conn.execute(
-            "SELECT 1 FROM files WHERE user_id=? AND COALESCE(project_name,filename)=? AND id<>?",
-            (row["user_id"], name, file_id),
+            "SELECT 1 FROM files WHERE user_id=? AND COALESCE(project_name,filename)=? AND id<>? "
+            "UNION ALL SELECT 1 FROM pending_uploads WHERE user_id=? AND COALESCE(project_name,filename)=? LIMIT 1",
+            (row["user_id"], name, file_id, row["user_id"], name),
         ).fetchone()
         if duplicate:
             bot.reply_to(message, "You already have a project with that name.")
@@ -627,8 +628,12 @@ def main_file_actions(call):
     except ValueError as exc:
         bot.answer_callback_query(call.id, str(exc), show_alert=True)
         return
-    run_docker(["rm", "-f", f"aadi-host-{row['id']}"])
+    try:
+        run_docker(["rm", "-f", f"aadi-host-{row['id']}"])
+    except FileNotFoundError:
+        pass
     language = "python" if target.suffix.lower() == ".py" else "javascript"
+    shutil.rmtree(DATA_DIR / "dependencies" / row["id"], ignore_errors=True)
     with db() as conn:
         conn.execute("UPDATE files SET path=?,language=? WHERE id=?", (str(target), language, row["id"]))
     bot.answer_callback_query(call.id, "Main file updated.")
