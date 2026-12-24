@@ -618,7 +618,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=15)
                 mount = (["-v", f"{path}:/app/{path.name}:ro"] if project_root == root
                          else ["-v", f"{project_root}:/app:ro"])
-                args = ["docker", "run", "-d", "--name", name, "--network", "none",
+                args = ["docker", "run", "-d", "--name", name, "--network", os.getenv("HOSTING_NETWORK", "bridge"),
                         "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
                         "--pids-limit", "48", "--read-only", "--user", "10001:10001",
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
