@@ -1,7 +1,6 @@
 import tempfile
 import unittest
 from pathlib import Path
-from pathlib import Path
 
 from dependency_manager import (
     _promote_stage,
