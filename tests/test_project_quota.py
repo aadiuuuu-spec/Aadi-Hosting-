@@ -14,7 +14,8 @@ import bot as host_bot
 
 class ProjectQuotaTests(unittest.TestCase):
     def test_project_data_dir_applies_hard_quota_before_returning(self):
-        with patch.object(host_bot.subprocess, "run") as run:
+        success = type("Result", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+        with patch.object(host_bot.subprocess, "run", return_value=success) as run:
             path = host_bot.project_data_dir("abcdef123456")
         self.assertEqual(path, host_bot.PROJECT_DATA_DIR / "abcdef123456")
         run.assert_called_once_with(
