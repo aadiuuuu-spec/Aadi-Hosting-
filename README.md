@@ -106,7 +106,7 @@ Owner-only commands:
 - `/runallcode`, `/stopall` — owner-only bulk container controls
 - Reply to a message with `/broadcast` — preview and explicitly confirm/cancel before copying it to registered users
 
-The default quota is three projects; an active owner-granted subscription allows five unless a custom quota is set. The owner account is exempt from the upload quota.
+The default quota is five projects; an active owner-granted subscription also allows five unless a custom quota is set. The owner account is exempt from the upload quota.
 
 ## Dependency installation workflow
 
