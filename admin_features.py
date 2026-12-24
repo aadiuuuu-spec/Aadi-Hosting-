@@ -250,7 +250,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                    types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
             bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['project_name'] or row['filename'])}</code>\nSource: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
 
-    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:")))
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:") or c.data.startswith("users:") or c.data.startswith("userpanel:") or c.data.startswith("user:") or c.data.startswith("userprojects:")))
     def admin_callbacks(call):
         if not is_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
