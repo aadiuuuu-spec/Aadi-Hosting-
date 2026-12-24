@@ -31,6 +31,16 @@ class ZipProjectValidationTests(unittest.TestCase):
         self.assertEqual(main.read_text(), "print('ok')")
         self.assertEqual((main.parent / "config/settings.json").read_text(), "{}")
 
+
+    def test_nested_entry_point_is_preserved(self):
+        main, language = host_bot.extract_zip_project(
+            self.make_zip([("src/main.py", "import helper"), ("src/helper.py", "VALUE = 1")]),
+            "testnested001",
+        )
+        self.assertEqual(language, "python")
+        self.assertEqual(main.relative_to(main.parents[1]).as_posix(), "src/main.py")
+        self.assertTrue((main.parent / "helper.py").is_file())
+
     def test_rejects_path_traversal(self):
         with self.assertRaises(ValueError):
             host_bot.extract_zip_project(
