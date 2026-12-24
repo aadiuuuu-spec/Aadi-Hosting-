@@ -531,24 +531,22 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                         detect_javascript_packages, detect_python_import_packages,
                         persist_detected_manifest,
                     )
+                    detected = (
+                        detect_python_import_packages(project_root)
+                        if row["language"] == "python"
+                        else detect_javascript_packages(project_root)
+                    )
+                    if detected:
+                        persist_detected_manifest(project_root, row["language"], detected)
                     manifest_present = has_dependency_manifest(project_root, row["language"])
-                    packages = ()
-                    if not manifest_present:
-                        packages = (
-                            detect_python_import_packages(project_root)
-                            if row["language"] == "python"
-                            else detect_javascript_packages(project_root)
-                        )
-                        if packages:
-                            persist_detected_manifest(project_root, row["language"], packages)
-                    if manifest_present or packages:
+                    if manifest_present:
                         bot.send_message(
                             row["chat_id"],
                             "📦 Upload approved. Building project dependencies in an isolated builder…",
                         )
                         result = install_project_dependencies(
                             row["id"], approved_path, row["language"], Path(upload_dir).parent,
-                            packages=packages, project_root=project_root,
+                            packages=(), project_root=project_root,
                         )
                         bot.send_message(
                             row["chat_id"],
