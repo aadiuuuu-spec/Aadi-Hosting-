@@ -86,9 +86,10 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
         image = "python:3.12-alpine"
         requirements = project_root / "requirements.txt"
         pyproject = project_root / "pyproject.toml"
-        if not safe_packages and not requirements.is_file() and not pyproject.is_file():
+        auto_imports = project_root / "aadi-imports.txt"
+        if not safe_packages and not requirements.is_file() and not pyproject.is_file() and not auto_imports.is_file():
             shutil.rmtree(stage_dir, ignore_errors=True)
-            raise ValueError("No requirements.txt or pyproject.toml found. Add a manifest or specify packages.")
+            raise ValueError("No requirements.txt, pyproject.toml or detected-import manifest found. Add a manifest or specify packages.")
         command = [
             "python", "-m", "pip", "install", "--disable-pip-version-check",
             "--no-cache-dir", "--target", "/deps",
@@ -97,6 +98,8 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
             command += ["-r", "/src/requirements.txt"]
         elif pyproject.is_file():
             command += ["/src"]
+        if auto_imports.is_file():
+            command += ["-r", "/src/aadi-imports.txt"]
         command += safe_packages
     else:
         image = "node:22-alpine"
