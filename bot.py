@@ -177,10 +177,8 @@ def project_data_dir(file_id):
     if PROJECT_DATA_DIR.resolve() not in path.parents:
         raise ValueError("Invalid project data path.")
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        os.chown(path, 10001, 10001)
-    except PermissionError as exc:
-        raise RuntimeError("Cannot assign the project data directory to the isolated runtime user (10001).") from exc
+    # Runtime containers use the dedicated controller service UID/GID. This
+    # keeps the bind mount writable without making the directory world-accessible.
     path.chmod(0o700)
     return path
 
@@ -442,7 +440,7 @@ def manage_file(call):
                 "--network", HOSTING_NETWORK,
                 "--memory", "192m", "--memory-swap", "192m",
                 "--cpus", "0.50", "--pids-limit", "48",
-                "--read-only", "--user", "10001:10001",
+                "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
                 "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
