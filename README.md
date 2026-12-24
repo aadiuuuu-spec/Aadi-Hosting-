@@ -72,3 +72,31 @@ This is a baseline, not a perfect sandbox. For public multi-user hosting, use a 
 - No persistent writable user storage is mounted into workloads.
 - Container images must be available to Docker on first launch.
 - This MVP is not production-ready for untrusted public traffic.
+
+
+## Owner review and account controls
+
+New uploads are stored as pending requests and are **not executable until the owner approves them**. The owner receives Approve/Reject buttons; decisions are tied to short opaque request IDs rather than project names. Pending requests survive bot restarts.
+
+Available user commands:
+- `/start`, `/help` — welcome and help
+- `/files` — list approved projects
+- `/myinfo` — account and quota details
+- `/subscriptions` — current plan and expiry
+- `/status`, `/ping`, `/botspeed` — service checks
+- `/statistics` — public project statistics
+- `/updateschannel`, `/contactowner` — support links
+
+Owner-only commands:
+- `/adminpanel`, `/pending` — review queue and overview
+- `/ban USER_ID`, `/unban USER_ID` — account restrictions
+- `/setlimit USER_ID COUNT` — custom project quota
+- `/addsubscription USER_ID DAYS`, `/removesubscription USER_ID`, `/checksubscription USER_ID`
+- `/lockbot`, `/unlockbot` — pause/resume new uploads
+- Reply to a message with `/broadcast` — copy it to known users
+
+The default quota is three projects; an active owner-granted subscription allows five unless a custom quota is set. The owner account is exempt from the upload quota.
+
+## Deliberately not enabled yet
+
+The uploaded archive also contains ZIP uploads, automatic dependency installation, and host-process execution. Those are **not copied** into this build: its original implementation runs user code on the bot host and installs packages into host-managed environments, which is not an acceptable public-hosting isolation boundary. ZIP support needs bounded archive extraction and a project-directory container model; dependency installation needs a controlled image-build worker. The current runner remains Docker-based, with network disabled and resource limits. Do not treat regex scanning or approval as a sandbox.
