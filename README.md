@@ -9,7 +9,7 @@ A Telegram-based Python and JavaScript script manager.
 ## MVP features
 
 - Upload individual `.py` / `.js` files or bounded ZIP projects (20 MB upload maximum; 10 MB extracted)
-- Per-user file ownership checks and a three-file limit
+- Per-user file ownership checks and a five-project default limit
 - Start, stop, restart, view recent logs, and delete
 - ZIP project support with bounded extraction and nested entry points
 - Owner-approved Python and Node.js dependency builds
