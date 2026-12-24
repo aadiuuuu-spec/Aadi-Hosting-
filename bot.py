@@ -35,7 +35,7 @@ MAX_UPLOAD_BYTES = 20_000_000
 MAX_PROJECT_FILES = 100
 MAX_PROJECT_UNPACKED_BYTES = 10_000_000
 MAX_PROJECT_FILE_BYTES = 2_000_000
-MAX_FILES_PER_USER = 3
+MAX_FILES_PER_USER = 5
 HOSTING_NETWORK = os.getenv("HOSTING_NETWORK", "bridge").strip()
 if HOSTING_NETWORK == "host":
     raise RuntimeError("HOSTING_NETWORK=host is not permitted; use bridge or an isolated custom network.")
