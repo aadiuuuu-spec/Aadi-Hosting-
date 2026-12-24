@@ -74,7 +74,7 @@ This is a baseline, not a perfect sandbox. For public multi-user hosting, run th
 - Python and JavaScript entry points are supported; ZIP projects can include local modules and assets.
 - Each project has a persistent writable `/data` directory with a hard 128 MiB and 20,000-inode filesystem project quota. Project startup fails closed if quota enforcement is not configured or supported.
 - Build and runtime images are downloaded on first use.
-- Dependency builds require outbound network access to package registries.
+- Dependency builds require outbound network access to package registries. When a project has no manifest, the host statically scans Python imports or JavaScript `require`/`import` statements, writes a manifest, and builds detected third-party packages in the isolated dependency builder. Static detection is best-effort; dynamic imports still require a manifest or `/manualinstall`.
 - This MVP is not production-ready for untrusted public traffic. The quota installer requires root and a filesystem mounted with project quota support.
 
 
@@ -85,7 +85,7 @@ New uploads are stored as pending requests and are **not executable until the ow
 Available user commands:
 - `/start`, `/help` — welcome and help
 - `/files`, `/checkfiles` — list approved projects
-- `/uploadfile` — upload instructions
+- `/uploadfile` — upload instructions\n- `/renameproject PROJECT_ID NEW_NAME` — rename an approved project\n- Project controls include a main-file selector for ZIP projects with multiple Python/JavaScript entry points
 - `/myinfo` — account and quota details
 - `/subscriptions` — current plan and expiry
 - `/status`, `/ping`, `/botspeed` — service checks
