@@ -221,6 +221,9 @@ def main_menu_keyboard(user_id):
     return kb
 
 
+bot._aadi_host_main_menu_keyboard = main_menu_keyboard
+
+
 def file_keyboard(file_id):
     kb = types.InlineKeyboardMarkup()
     kb.row(
