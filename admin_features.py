@@ -972,6 +972,42 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if (message.text or "").strip().lower() == "/cancel":
             bot.reply_to(message, "Channel setup cancelled.")
             return
+
+        # Also accept a forwarded channel post, matching the original owner workflow.
+        forwarded_chat = getattr(message, "forward_from_chat", None)
+        if forwarded_chat is not None:
+            try:
+                chat = bot.get_chat(forwarded_chat.id)
+                invite = getattr(chat, "invite_link", None)
+                if not invite and getattr(chat, "username", None):
+                    invite = f"https://t.me/{chat.username}"
+                if not invite:
+                    try:
+                        invite = bot.export_chat_invite_link(chat.id)
+                    except Exception:
+                        invite = None
+                if not invite:
+                    bot.reply_to(
+                        message,
+                        "I found the forwarded channel, but cannot obtain an invite link. "
+                        "Make the bot an administrator with invite-link permission, or send "
+                        "@channel for a public channel / channel ID plus invite link for a private one.",
+                    )
+                    return
+                with connect() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO force_join_channels(channel,invite_link) VALUES(?,?)",
+                        (str(chat.id), invite),
+                    )
+                audit(message.from_user.id, "force_join_add_forwarded", chat.id)
+                bot.reply_to(
+                    message,
+                    f"✅ Force-join channel added: <b>{html.escape(chat.title or str(chat.id))}</b>",
+                )
+            except Exception as exc:
+                bot.reply_to(message, f"Could not add forwarded channel: <code>{html.escape(str(exc)[:200])}</code>")
+            return
+
         add_channel_from_text(message, message.text)
 
     @bot.message_handler(commands=["channeladd"])
