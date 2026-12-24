@@ -217,6 +217,7 @@ def upload(message):
         target.write_bytes(data)
         language = "python" if suffix == ".py" else "javascript"
         with db() as conn:
+            conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
             conn.execute(
                 "INSERT INTO pending_uploads (id,user_id,chat_id,filename,path,language) VALUES (?,?,?,?,?,?)",
                 (request_id, user_id, message.chat.id, filename, str(target), language),
