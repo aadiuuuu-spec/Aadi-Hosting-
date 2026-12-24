@@ -971,7 +971,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not owner_only(message):
             return
         parts = (message.text or "").split()
-        if len(parts) == 1:
+        if len(parts) == 1 or (message.text or "").strip() == "📢 Channel Add":
             prompt = bot.reply_to(message, "Send the public @channel or private channel ID plus invite link. /cancel to abort.")
             bot.register_next_step_handler(prompt, process_channel_add_prompt)
             return
