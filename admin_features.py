@@ -284,6 +284,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 bot.send_message(row["chat_id"], text)
             except Exception:
                 pass
+            bot.answer_callback_query(call.id, "Upload decision saved. Checking dependencies…")
 
             # Upload approval also authorizes an automatic manifest-based dependency
             # build. No manifest means no package installation is attempted.
@@ -320,7 +321,6 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                             f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
                         )
                         audit(call.from_user.id, "auto_install_failed", row["id"])
-            bot.answer_callback_query(call.id, "Processed.")
             try:
                 bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
             except Exception:
