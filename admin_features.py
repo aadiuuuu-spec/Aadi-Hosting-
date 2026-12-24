@@ -1,6 +1,7 @@
 import html
 import os
 import sqlite3
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -175,7 +176,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     text = "✅ Your upload was approved. Use /files to manage it."
                     action = "approve_upload"
                 else:
-                    Path(row["path"]).unlink(missing_ok=True)
+                    rejected_path = Path(row["path"]).resolve()
+                    upload_root = Path(upload_dir).resolve()
+                    if upload_root in rejected_path.parents and rejected_path.parent != upload_root:
+                        shutil.rmtree(rejected_path.parent, ignore_errors=True)
+                    elif upload_root in rejected_path.parents:
+                        rejected_path.unlink(missing_ok=True)
                     text = "✖ Your upload was rejected by the owner."
                     action = "reject_upload"
                 conn.execute("DELETE FROM pending_uploads WHERE id=?", (request_id,))
