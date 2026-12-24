@@ -50,6 +50,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             chat_id INTEGER NOT NULL, language TEXT NOT NULL, packages TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS pending_broadcasts (
+            id TEXT PRIMARY KEY, actor_id INTEGER NOT NULL, source_chat_id INTEGER NOT NULL,
+            source_message_id INTEGER NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL,
             action TEXT NOT NULL, target TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -181,6 +185,36 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     def admin_callbacks(call):
         if not is_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
+            return
+        if call.data.startswith("broadcast:"):
+            _, decision, request_id = call.data.split(":", 2)
+            with connect() as conn:
+                pending = conn.execute("SELECT * FROM pending_broadcasts WHERE id=? AND actor_id=?", (request_id, call.from_user.id)).fetchone()
+                if pending:
+                    conn.execute("DELETE FROM pending_broadcasts WHERE id=?", (request_id,))
+            if not pending:
+                bot.answer_callback_query(call.id, "Broadcast request expired.", show_alert=True)
+                return
+            bot.answer_callback_query(call.id, "Broadcast cancelled." if decision == "no" else "Broadcast started.")
+            try:
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+            except Exception:
+                pass
+            if decision == "no":
+                audit(call.from_user.id, "cancel_broadcast", request_id)
+                bot.send_message(call.message.chat.id, "Broadcast cancelled.")
+                return
+            with connect() as conn:
+                ids = [r[0] for r in conn.execute("SELECT user_id FROM user_controls ORDER BY user_id").fetchall()]
+            sent = failed = 0
+            for uid in ids:
+                try:
+                    bot.copy_message(uid, pending["source_chat_id"], pending["source_message_id"])
+                    sent += 1
+                except Exception:
+                    failed += 1
+            audit(call.from_user.id, "broadcast", f"sent={sent},failed={failed}")
+            bot.send_message(call.message.chat.id, f"📢 Broadcast complete. Sent: {sent}; failed: {failed}.")
             return
         if call.data.startswith("depapproval:"):
             _, decision, request_id = call.data.split(":", 2)
@@ -423,18 +457,78 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not message.reply_to_message:
             bot.reply_to(message, "Reply to a message with /broadcast to send it to known users.")
             return
+        request_id = uuid.uuid4().hex[:12]
         with connect() as conn:
-            ids = [r[0] for r in conn.execute("SELECT DISTINCT user_id FROM user_controls").fetchall()]
-        ok = failed = 0
-        for uid in ids:
-            try:
-                bot.copy_message(uid, message.chat.id, message.reply_to_message.message_id)
-                ok += 1
-            except Exception:
-                failed += 1
-        audit(message.from_user.id, "broadcast", f"sent={ok},failed={failed}")
-        bot.reply_to(message, f"📢 Broadcast complete. Sent: {ok}; failed: {failed}.")
+            conn.execute(
+                "INSERT INTO pending_broadcasts(id,actor_id,source_chat_id,source_message_id) VALUES(?,?,?,?)",
+                (request_id, message.from_user.id, message.chat.id, message.reply_to_message.message_id),
+            )
+        kb = types.InlineKeyboardMarkup()
+        kb.row(
+            types.InlineKeyboardButton("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
+            types.InlineKeyboardButton("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
+        )
+        bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\\nThis will copy your replied message to every user registered with the bot.", reply_markup=kb)
 
+
+
+
+    @bot.message_handler(commands=["user", "userprofile"])
+    def user_profile(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /user USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            projects = conn.execute("SELECT id,filename,language,created_at FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+            pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+            control = conn.execute("SELECT banned,file_limit FROM user_controls WHERE user_id=?", (uid,)).fetchone()
+            sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+        status = "Banned" if control and control["banned"] else "Active"
+        custom = control["file_limit"] if control else None
+        limit = custom if custom is not None else user_limit(uid)
+        lines = [f"👤 <b>User profile</b>", f"ID: <code>{uid}</code>", f"Status: {status}",
+                 f"Projects: {len(projects)} / {limit}", f"Pending uploads: {pending}",
+                 f"Subscription: {html.escape(sub['expires_at']) if sub else 'Free'}"]
+        bot.reply_to(message, "\\n".join(lines))
+
+    @bot.message_handler(commands=["userprojects"])
+    def user_projects(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /userprojects USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            rows = conn.execute("SELECT id,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+        if not rows:
+            bot.reply_to(message, "This user has no approved projects.")
+            return
+        bot.send_message(message.chat.id, f"📁 <b>Projects for</b> <code>{uid}</code>")
+        for row in rows:
+            kb = file_keyboard(row["id"])
+            bot.send_message(message.chat.id,
+                f"<b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\\n<code>{row['id']}</code>",
+                reply_markup=kb)
+
+    @bot.message_handler(commands=["resetlimit"])
+    def reset_user_limit(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /resetlimit USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            conn.execute("UPDATE user_controls SET file_limit=NULL,updated_at=CURRENT_TIMESTAMP WHERE user_id=?", (uid,))
+        audit(message.from_user.id, "reset_user_limit", uid)
+        bot.reply_to(message, f"✅ Custom project limit cleared for <code>{uid}</code>. The default/subscription limit now applies.")
 
     @bot.message_handler(commands=["lockbot", "unlockbot"])
     def lock_commands(message):
