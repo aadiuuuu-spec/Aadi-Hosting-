@@ -271,6 +271,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         banned = parts[0].split("@")[0] == "/ban"
         with connect() as conn:
             conn.execute("INSERT INTO user_controls(user_id,banned) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET banned=excluded.banned,updated_at=CURRENT_TIMESTAMP", (uid, int(banned)))
+            projects = conn.execute("SELECT id FROM files WHERE user_id=?", (uid,)).fetchall() if banned else []
+        if banned:
+            for project in projects:
+                try:
+                    subprocess.run(["docker", "rm", "-f", f"aadi-host-{project['id']}"], capture_output=True, text=True, timeout=20)
+                except Exception:
+                    pass
         audit(message.from_user.id, "ban_user" if banned else "unban_user", uid)
         bot.reply_to(message, f"{'🚫 Banned' if banned else '✅ Unbanned'} <code>{uid}</code>.")
 
