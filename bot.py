@@ -23,6 +23,7 @@ SUPPORT_URL = "https://t.me/Aadixbots"
 OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
+PROJECT_DATA_DIR = DATA_DIR / "project_data"
 DB_PATH = DATA_DIR / "hosting.db"
 MAX_UPLOAD_BYTES = 20_000_000
 MAX_PROJECT_FILES = 100
@@ -35,6 +36,7 @@ if HOSTING_NETWORK == "host":
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+PROJECT_DATA_DIR.mkdir(parents=True, exist_ok=True)
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=True, num_threads=8)
 _IMAGE_LOCKS = {}
 _IMAGE_LOCKS_GUARD = threading.Lock()
@@ -165,6 +167,22 @@ def project_root_for(path):
     while root.parent != UPLOAD_DIR and UPLOAD_DIR in root.parents:
         root = root.parent
     return root
+
+
+def project_data_dir(file_id):
+    """Return an isolated persistent writable data directory for one project."""
+    if len(str(file_id)) != 12 or any(ch not in "0123456789abcdef" for ch in str(file_id)):
+        raise ValueError("Invalid project identifier.")
+    path = (PROJECT_DATA_DIR / str(file_id)).resolve()
+    if PROJECT_DATA_DIR.resolve() not in path.parents:
+        raise ValueError("Invalid project data path.")
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chown(path, 10001, 10001)
+    except PermissionError as exc:
+        raise RuntimeError("Cannot assign the project data directory to the isolated runtime user (10001).") from exc
+    path.chmod(0o700)
+    return path
 
 
 def owned_file(file_id, user_id):
@@ -417,6 +435,8 @@ def manage_file(call):
                 mount_args += ["-v", f"{dependency_dir}:/deps:ro"]
             elif (dependency_dir / "node_modules").is_dir() and row["language"] == "javascript":
                 mount_args += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
+            persistent_data = project_data_dir(file_id)
+            mount_args += ["-v", f"{persistent_data}:/data:rw"]
             args = [
                 "run", "-d", "--name", container_name,
                 "--network", HOSTING_NETWORK,
@@ -458,6 +478,7 @@ def manage_file(call):
             else:
                 path.unlink(missing_ok=True)
             shutil.rmtree(DATA_DIR / "dependencies" / file_id, ignore_errors=True)
+            shutil.rmtree(PROJECT_DATA_DIR / file_id, ignore_errors=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
         else:
             bot.send_message(call.message.chat.id, "Unknown action.")
