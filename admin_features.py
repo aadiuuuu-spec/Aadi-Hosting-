@@ -226,14 +226,23 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 with connect() as conn:
                     conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
                 audit(call.from_user.id, "approve_dependency_request", request_id)
-                bot.send_message(request["chat_id"], f"✅ Dependencies ready for <code>{html.escape(project['filename'])}</code>. Restart the project from /files to load them.\n<pre>{html.escape(result[-2200:])}</pre>")
+                try:
+                    bot.send_message(request["chat_id"], f"✅ Dependencies ready for <code>{html.escape(project['filename'])}</code>. Restart the project from /files to load them.\n<pre>{html.escape(result[-2200:])}</pre>")
+                except Exception:
+                    pass
                 if progress:
-                    bot.edit_message_text("✅ Dependency build completed. Restart the project to load the packages.", call.message.chat.id, progress.message_id)
+                    try:
+                        bot.edit_message_text("✅ Dependency build completed. Restart the project to load the packages.", call.message.chat.id, progress.message_id)
+                    except Exception:
+                        pass
             except Exception as exc:
                 with connect() as conn:
                     conn.execute("UPDATE dependency_requests SET status='failed' WHERE id=?", (request_id,))
                 audit(call.from_user.id, "dependency_build_failed", request_id)
-                bot.send_message(request["chat_id"], f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>")
+                try:
+                    bot.send_message(request["chat_id"], f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>")
+                except Exception:
+                    pass
                 if progress:
                     try:
                         bot.edit_message_text(f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>", call.message.chat.id, progress.message_id)
