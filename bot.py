@@ -12,9 +12,9 @@ from telebot import types
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
-CHANNEL_URL = "https://t.me/+6yKk-KDlo1Y1ZTg5"
+CHANNEL_URL = "https://t.me/Aadixbots"
 SUPPORT_URL = "https://t.me/Aadixbots"
-OWNER_USERNAME = "@II_YUTA_II"
+OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "hosting.db"
@@ -108,20 +108,52 @@ def file_keyboard(file_id):
 
 @bot.message_handler(commands=["start", "help"])
 def start(message):
-    kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL))
-    kb.add(types.InlineKeyboardButton("💬 Support Group", url=SUPPORT_URL))
-    kb.add(types.InlineKeyboardButton("👨‍💻 Owner", url="https://t.me/II_YUTA_II"))
-    bot.reply_to(
-        message,
-        " <b>Aadi Hosting</b>\n\n"
-        "Upload one <code>.py</code> or <code>.js</code> file to host it.\n"
-        "<code>/files</code> — manage your files\n"
-        "<code>/help</code> — show this message\n\n"
-        "Each script runs in a restricted, network-disabled Docker container. "
-        "Only standard-library scripts are supported in this MVP.",
-        reply_markup=kb,
+    """Show a polished welcome screen inspired by the uploaded host bot UI.
+
+    Keep this presentation layer on the existing Docker-backed MVP; do not
+    import the archive's host-process execution implementation.
+    """
+    user = message.from_user
+    user_id = user.id
+    display_name = html.escape(user.first_name or "there")
+    username = f"@{html.escape(user.username)}" if user.username else "Not set"
+    mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
+    role = "👑 Owner" if user_id == ADMIN_ID else "🆓 User"
+
+    with db() as conn:
+        project_count = conn.execute(
+            "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
+        ).fetchone()[0]
+
+    welcome_text = (
+        "╭━━━━━━━━━━━━━━━━━━━━╮\n"
+        "      🚀 <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n"
+        "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        f"👋 Welcome, {mention}!\n"
+        "<i>Your simple workspace for managing hosted scripts.</i>\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "👤 <b>YOUR ACCOUNT</b>\n"
+        f"🆔 ID: <code>{user_id}</code>\n"
+        f"✳️ Username: {username}\n"
+        f"🏷️ Access: {role}\n"
+        f"📁 Projects: <b>{project_count} / {MAX_FILES_PER_USER}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "⚡ <b>GET STARTED</b>\n"
+        "📤 Send a <code>.py</code> or <code>.js</code> file to upload it.\n"
+        "📂 Use /files to manage your projects.\n"
+        "▶ Start • ■ Stop • 📄 View logs • 🗑 Delete\n\n"
+        "🛡️ <b>Runtime protection</b>\n"
+        "Each script runs in its own restricted Docker container with network access disabled and resource limits applied.\n\n"
+        "<i>Tip: this MVP supports standalone scripts using the language standard library.</i>"
     )
+
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.row(
+        types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL),
+        types.InlineKeyboardButton("💬 Support", url=SUPPORT_URL),
+    )
+    kb.add(types.InlineKeyboardButton("👨‍💻 Contact Owner", url="https://t.me/Chocopie_paglu"))
+    bot.send_message(message.chat.id, welcome_text, reply_markup=kb, disable_web_page_preview=True)
 
 
 @bot.message_handler(commands=["files"])
