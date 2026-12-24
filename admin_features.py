@@ -941,20 +941,17 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         kb.add(types.InlineKeyboardButton("🔄 I have joined", callback_data="join:check"))
         return kb
 
-    @bot.message_handler(commands=["channeladd"])
-    def channel_add(message):
-        if not owner_only(message):
+    def add_channel_from_text(message, raw):
+        parts = (raw or "").split()
+        if len(parts) not in (1, 2):
+            bot.reply_to(message, "Send: @channel [invite_link]")
             return
-        parts = (message.text or "").split()
-        if len(parts) not in (2, 3):
-            bot.reply_to(message, "Usage: /channeladd @channel [invite_link]")
-            return
-        channel = parts[1]
+        channel = parts[0]
         try:
             chat = bot.get_chat(channel)
-            invite = parts[2] if len(parts) == 3 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
+            invite = parts[1] if len(parts) == 2 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
             if not invite:
-                bot.reply_to(message, "Private channels require an invite link: /channeladd CHANNEL_ID INVITE_LINK")
+                bot.reply_to(message, "Private channels require an invite link.")
                 return
             with connect() as conn:
                 conn.execute("INSERT OR REPLACE INTO force_join_channels(channel,invite_link) VALUES(?,?)", (str(chat.id), invite))
@@ -962,6 +959,23 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, f"✅ Force-join channel added: <b>{html.escape(chat.title or channel)}</b>")
         except Exception as exc:
             bot.reply_to(message, f"Could not add channel: <code>{html.escape(str(exc)[:200])}</code>")
+
+    def process_channel_add_prompt(message):
+        if (message.text or "").strip().lower() == "/cancel":
+            bot.reply_to(message, "Channel setup cancelled.")
+            return
+        add_channel_from_text(message, message.text)
+
+    @bot.message_handler(commands=["channeladd"])
+    def channel_add(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) == 1:
+            prompt = bot.reply_to(message, "Send the public @channel or private channel ID plus invite link. /cancel to abort.")
+            bot.register_next_step_handler(prompt, process_channel_add_prompt)
+            return
+        add_channel_from_text(message, " ".join(parts[1:]))
 
     @bot.message_handler(commands=["channelremove"])
     def channel_remove(message):
