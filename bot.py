@@ -254,7 +254,7 @@ def start(message):
     with db() as conn:
         conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
     display_name = html.escape(user.first_name or "there")
-    username = f"@{html.escape(user.username)}" if user.username else "@Not set"
+    username = f"@{html.escape(user.username)}" if user.username else "Not set"
     mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
     rank = "👑 Owner" if user_id == ADMIN_ID else ("🛡️ Admin" if getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id) else "🆓 Free User")
 
