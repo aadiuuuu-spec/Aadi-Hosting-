@@ -10,10 +10,13 @@ class DependencyValidationTests(unittest.TestCase):
             ["requests>=2.31", "python-telegram-bot"],
         )
 
+    def test_accepts_python_extras(self):
+        self.assertEqual(validate_packages("python", ["uvicorn[standard]>=0.30"]), ["uvicorn[standard]>=0.30"])
+
     def test_accepts_scoped_npm_packages(self):
         self.assertEqual(
-            validate_packages("javascript", ["telegraf", "@types/node"]),
-            ["telegraf", "@types/node"],
+            validate_packages("javascript", ["telegraf", "@types/node", "discord.js@^14.0.0"]),
+            ["telegraf", "@types/node", "discord.js@^14.0.0"],
         )
 
     def test_rejects_shell_metacharacters(self):
