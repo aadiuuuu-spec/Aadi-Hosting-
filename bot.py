@@ -477,7 +477,7 @@ def manage_file(call):
         elif action == "delete":
             run_docker(["rm", "-f", container_name])
             with db() as conn:
-                conn.execute("DELETE FROM files WHERE id=? AND user_id=?", (file_id, call.from_user.id))
+                conn.execute("DELETE FROM files WHERE id=? AND user_id=?", (file_id, row["user_id"]))
             project_root = project_root_for(path)
             if project_root != UPLOAD_DIR:
                 shutil.rmtree(project_root, ignore_errors=True)
@@ -497,17 +497,6 @@ def manage_file(call):
                 bot.send_message(call.message.chat.id, error_text)
         else:
             bot.send_message(call.message.chat.id, error_text)
-
-
-@bot.message_handler(commands=["admin"])
-def admin(message):
-    if message.from_user.id != ADMIN_ID:
-        bot.reply_to(message, "Not authorized.")
-        return
-    with db() as conn:
-        users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
-        files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-    bot.reply_to(message, f"<b>Admin stats</b>\nUsers with files: {users}\nFiles: {files}")
 
 
 if __name__ == "__main__":
