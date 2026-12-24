@@ -697,6 +697,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 project_data = Path(upload_dir).resolve().parent / "project_data" / row["id"]
                 if len(row["id"]) != 12 or any(ch not in "0123456789abcdef" for ch in row["id"]):
                     raise ValueError("Invalid project identifier.")
+                quota = subprocess.run(
+                    ["sudo", "-n", "/usr/local/sbin/aadi-host-project-quota", row["id"]],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                if quota.returncode != 0:
+                    raise RuntimeError(f"Project disk quota unavailable: {(quota.stderr or quota.stdout)[-500:]}")
                 project_data.mkdir(parents=True, exist_ok=True, mode=0o700)
                 project_data.chmod(0o700)
                 mount += ["-v", f"{project_data}:/data:rw"]
