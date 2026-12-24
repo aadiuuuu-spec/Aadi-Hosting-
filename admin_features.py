@@ -174,7 +174,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     return
                 if decision == "yes":
                     current = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (row["user_id"],)).fetchone()[0]
-                    if current >= user_limit(row["user_id"]):
+                    if row["user_id"] != admin_id and current >= user_limit(row["user_id"]):
                         bot.answer_callback_query(call.id, "User quota reached; increase limit first.", show_alert=True)
                         return
                     conn.execute("INSERT INTO files(id,user_id,filename,path,language) VALUES(?,?,?,?,?)",
