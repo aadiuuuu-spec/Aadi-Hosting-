@@ -274,7 +274,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         audit(message.from_user.id, "ban_user" if banned else "unban_user", uid)
         bot.reply_to(message, f"{'🚫 Banned' if banned else '✅ Unbanned'} <code>{uid}</code>.")
 
-    @bot.message_handler(commands=["setlimit"])
+    @bot.message_handler(commands=["setlimit", "allow"])
     def set_limit(message):
         if not owner_only(message):
             return
@@ -334,6 +334,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         except ValueError:
             active = False
         bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
+
+
+    @bot.message_handler(commands=["manualinstall"])
+    def manual_install_unavailable(message):
+        bot.reply_to(
+            message,
+            "🛡️ Dependency installation is temporarily disabled. Installing arbitrary packages from the bot host is unsafe. A separate restricted build worker is required before this feature can be enabled.",
+        )
 
     @bot.message_handler(commands=["addsubscription"])
     def add_subscription(message):
