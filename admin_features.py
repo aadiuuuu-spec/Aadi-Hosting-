@@ -184,8 +184,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 else:
                     rejected_path = Path(row["path"]).resolve()
                     upload_root = Path(upload_dir).resolve()
-                    if upload_root in rejected_path.parents and rejected_path.parent != upload_root:
-                        shutil.rmtree(rejected_path.parent, ignore_errors=True)
+                    project_root = rejected_path.parent
+                    while project_root.parent != upload_root and upload_root in project_root.parents:
+                        project_root = project_root.parent
+                    if project_root != upload_root and upload_root in project_root.parents:
+                        shutil.rmtree(project_root, ignore_errors=True)
                     elif upload_root in rejected_path.parents:
                         rejected_path.unlink(missing_ok=True)
                     text = "✖ Your upload was rejected by the owner."
@@ -487,9 +490,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 skipped += 1
                 continue
             name = f"aadi-host-{row['id']}"
-            image, command = (("python:3.12-alpine", ["python", "-I", f"/app/{path.name}"])
+            project_root = path.parent
+            while project_root.parent != root and root in project_root.parents:
+                project_root = project_root.parent
+            entry_path = path.name if project_root == root else path.relative_to(project_root).as_posix()
+            container_entry = f"/app/{entry_path}"
+            image, command = (("python:3.12-alpine", ["python", "-I", container_entry])
                               if row["language"] == "python"
-                              else ("node:22-alpine", ["node", f"/app/{path.name}"]))
+                              else ("node:22-alpine", ["node", container_entry]))
             try:
                 check = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name], capture_output=True, text=True, timeout=10)
                 if check.returncode == 0 and check.stdout.strip() == "true":
@@ -502,8 +510,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                         failed += 1
                         continue
                 subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=15)
-                mount = (["-v", f"{path}:/app/{path.name}:ro"] if path.parent == root
-                         else ["-v", f"{path.parent}:/app:ro"])
+                mount = (["-v", f"{path}:/app/{path.name}:ro"] if project_root == root
+                         else ["-v", f"{project_root}:/app:ro"])
                 args = ["docker", "run", "-d", "--name", name, "--network", "none",
                         "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
                         "--pids-limit", "48", "--read-only", "--user", "10001:10001",
