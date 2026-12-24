@@ -92,9 +92,12 @@ def init_db():
             CREATE TABLE IF NOT EXISTS upload_wizards (
                 id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
                 filename TEXT NOT NULL, path TEXT NOT NULL, language TEXT NOT NULL,
-                candidates TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                project_name TEXT, candidates TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        wizard_columns = {row[1] for row in conn.execute("PRAGMA table_info(upload_wizards)")}
+        if wizard_columns and "project_name" not in wizard_columns:
+            conn.execute("ALTER TABLE upload_wizards ADD COLUMN project_name TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_user_created ON files(user_id, created_at DESC)")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -491,7 +494,7 @@ def process_upload_project_name(message, request_id):
             f"{listing}{suffix}\n\nSend the exact relative path, or /cancel.",
         )
         with db() as conn:
-            conn.execute("UPDATE upload_wizards SET filename=? WHERE id=?", (project_name, request_id))
+            conn.execute("UPDATE upload_wizards SET project_name=? WHERE id=?", (project_name, request_id))
         bot.register_next_step_handler(prompt, process_upload_main_file, request_id)
         return
     _finish_upload_wizard(message, request_id, project_name, candidates[0])
@@ -518,7 +521,7 @@ def process_upload_main_file(message, request_id):
         prompt = bot.reply_to(message, html.escape(str(exc)) + "\nTry again or /cancel.")
         bot.register_next_step_handler(prompt, process_upload_main_file, request_id)
         return
-    _finish_upload_wizard(message, request_id, state["filename"], selected, target=target, language=language)
+    _finish_upload_wizard(message, request_id, state["project_name"], selected, target=target, language=language)
 
 
 def _finish_upload_wizard(message, request_id, project_name, selected, target=None, language=None):
