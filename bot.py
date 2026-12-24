@@ -152,6 +152,17 @@ def extract_zip_project(data, request_id):
         raise
 
 
+def project_root_for(path):
+    """Resolve the per-project directory, including nested ZIP entry points."""
+    path = Path(path).resolve()
+    if path.parent == UPLOAD_DIR:
+        return UPLOAD_DIR
+    root = path.parent
+    while root.parent != UPLOAD_DIR and UPLOAD_DIR in root.parents:
+        root = root.parent
+    return root
+
+
 def owned_file(file_id, user_id):
     with db() as conn:
         return conn.execute(
@@ -317,8 +328,9 @@ def upload(message):
         bot.reply_to(message, "🕓 Upload received and sent to the owner for approval. You will be notified after review.")
     except Exception as exc:
         if target is not None:
-            if target.parent != UPLOAD_DIR and UPLOAD_DIR in target.parents:
-                shutil.rmtree(target.parent, ignore_errors=True)
+            project_root = project_root_for(target)
+            if project_root != UPLOAD_DIR:
+                shutil.rmtree(project_root, ignore_errors=True)
             else:
                 target.unlink(missing_ok=True)
         if request_id:
@@ -354,10 +366,13 @@ def manage_file(call):
     progress = None
     try:
         if action == "start":
+            project_root = project_root_for(path)
+            entry_path = path.name if project_root == UPLOAD_DIR else path.relative_to(project_root).as_posix()
+            container_entry = f"/app/{entry_path}"
             image, command = (
-                ("python:3.12-alpine", ["python", "-I", f"/app/{path.name}"])
+                ("python:3.12-alpine", ["python", "-I", container_entry])
                 if row["language"] == "python"
-                else ("node:22-alpine", ["node", f"/app/{path.name}"])
+                else ("node:22-alpine", ["node", container_entry])
             )
             progress = bot.send_message(call.message.chat.id, f"⏳ Preparing <b>{html.escape(row['filename'])}</b>…")
             ensure_image(image)
@@ -372,8 +387,8 @@ def manage_file(call):
             run_docker(["rm", "-f", container_name])
             mount_args = (
                 ["-v", f"{path}:/app/{path.name}:ro"]
-                if path.parent == UPLOAD_DIR
-                else ["-v", f"{path.parent}:/app:ro"]
+                if project_root == UPLOAD_DIR
+                else ["-v", f"{project_root}:/app:ro"]
             )
             args = [
                 "run", "-d", "--name", container_name,
@@ -410,8 +425,9 @@ def manage_file(call):
             run_docker(["rm", "-f", container_name])
             with db() as conn:
                 conn.execute("DELETE FROM files WHERE id=? AND user_id=?", (file_id, call.from_user.id))
-            if path.parent != UPLOAD_DIR and UPLOAD_DIR in path.parents:
-                shutil.rmtree(path.parent, ignore_errors=True)
+            project_root = project_root_for(path)
+            if project_root != UPLOAD_DIR:
+                shutil.rmtree(project_root, ignore_errors=True)
             else:
                 path.unlink(missing_ok=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
