@@ -88,15 +88,17 @@ Available user commands:
 - `/updateschannel`, `/contactowner` — support links
 
 Owner-only commands:
-- `/adminpanel`, `/pending` — review queue and overview
+- `/adminpanel`, `/pending`, `/usermanagement` — review queue and account overview
 - `/ban USER_ID`, `/unban USER_ID` — account restrictions
 - `/setlimit USER_ID COUNT` — custom project quota
 - `/addsubscription USER_ID DAYS`, `/removesubscription USER_ID`, `/checksubscription USER_ID`
 - `/lockbot`, `/unlockbot` — pause/resume new uploads
+- `/channeladd @channel [invite_link]`, `/channelremove CHANNEL`, `/channels` — force-join configuration
+- `/runallcode`, `/stopall` — owner-only bulk container controls
 - Reply to a message with `/broadcast` — copy it to known users
 
 The default quota is three projects; an active owner-granted subscription allows five unless a custom quota is set. The owner account is exempt from the upload quota.
 
 ## Deliberately not enabled yet
 
-The uploaded archive also contains ZIP uploads, automatic dependency installation, and host-process execution. Those are **not copied** into this build: its original implementation runs user code on the bot host and installs packages into host-managed environments, which is not an acceptable public-hosting isolation boundary. ZIP uploads are enabled with path-traversal, symlink, file-count, per-file-size, total-unpacked-size, and compression-ratio checks. Each extracted project is mounted read-only into its own restricted Docker container. Dependency installation remains disabled until a controlled image-build worker is added. The current runner remains Docker-based, with network disabled and resource limits. Do not treat regex scanning or approval as a sandbox.
+The uploaded archive also contains ZIP uploads, automatic dependency installation, and host-process execution. Those are **not copied** into this build: its original implementation runs user code on the bot host and installs packages into host-managed environments, which is not an acceptable public-hosting isolation boundary. ZIP uploads are enabled with path-traversal, symlink, file-count, per-file-size, total-unpacked-size, and compression-ratio checks. Each extracted project is mounted read-only into its own restricted Docker container. Dependency installation and `/manualinstall` remain disabled until a controlled image-build worker is added. The archive's broad host-process launch and unrestricted package installation are intentionally not reproduced. The current runner remains Docker-based, with network disabled and resource limits. Do not treat regex scanning or approval as a sandbox.
