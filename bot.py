@@ -199,18 +199,29 @@ def owned_file(file_id, user_id):
         ).fetchone()
 
 
-def main_menu_keyboard():
-    """Persistent Telegram reply keyboard for the main hosting actions."""
+def main_menu_keyboard(user_id):
+    """Persistent user/owner reply menus matching the supplied Aadi X Host reference."""
     kb = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True, is_persistent=True)
-    kb.row(
-        types.KeyboardButton("📤 Upload File"),
-        types.KeyboardButton("📂 Check Files"),
-    )
-    kb.row(
-        types.KeyboardButton("👤 My Account"),
-        types.KeyboardButton("❔ Help"),
-    )
+    kb.row(types.KeyboardButton("📢 Updates Channel"))
+    kb.row(types.KeyboardButton("📤 Upload File"), types.KeyboardButton("📂 Check Files"))
+    kb.row(types.KeyboardButton("⚡ Bot Speed"), types.KeyboardButton("📊 Statistics"))
+    if user_id == ADMIN_ID:
+        locked = getattr(bot, "_aadi_host_is_locked", lambda: False)()
+        kb.row(types.KeyboardButton("💳 Subscriptions"), types.KeyboardButton("📢 Broadcast"))
+        kb.row(
+            types.KeyboardButton("🔓 Unlock Bot" if locked else "🔒 Lock Bot"),
+            types.KeyboardButton("🟢 Running All Code"),
+        )
+        kb.row(types.KeyboardButton("👥 User Management"), types.KeyboardButton("📋 Pending Files"))
+        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("📦 Manual Install"))
+        kb.row(types.KeyboardButton("📢 Channel Add"), types.KeyboardButton("👤 My Info"))
+    else:
+        kb.row(types.KeyboardButton("📦 Manual Install"), types.KeyboardButton("👤 My Info"))
+    kb.row(types.KeyboardButton("📞 Contact Owner"))
     return kb
+
+
+bot._aadi_host_main_menu_keyboard = main_menu_keyboard
 
 
 def file_keyboard(file_id):
@@ -281,7 +292,7 @@ def start(message):
         types.InlineKeyboardButton("💬 Support", url=SUPPORT_URL),
     )
     kb.add(types.InlineKeyboardButton("👨‍💻 Contact Owner", url="https://t.me/Chocopie_paglu"))
-    bot.send_message(message.chat.id, welcome_text, reply_markup=main_menu_keyboard(), disable_web_page_preview=True)
+    bot.send_message(message.chat.id, welcome_text, reply_markup=main_menu_keyboard(user_id), disable_web_page_preview=True)
     bot.send_message(message.chat.id, "Use the menu below to manage your projects.", reply_markup=kb)
 
 
@@ -312,9 +323,9 @@ def upload_file_prompt(message):
     bot.reply_to(message, "📤 Send your .py, .js, or validated .zip project as a Telegram document. Every upload is reviewed by the owner before it can run.")
 
 
-@bot.message_handler(func=lambda message: bool(message.text) and message.text.strip() in {"📤 Upload File", "📂 Check Files", "👤 My Account", "❔ Help"})
+@bot.message_handler(func=lambda message: bool(message.text) and message.text.strip() in {"📤 Upload File", "📂 Check Files", "🆘 Help"})
 def main_menu_action(message):
-    """Route reply-keyboard labels to the same handlers as their slash commands."""
+    """Route the core reply-keyboard actions to their canonical handlers."""
     action = message.text.strip()
     if action == "📤 Upload File":
         upload_file_prompt(message)
