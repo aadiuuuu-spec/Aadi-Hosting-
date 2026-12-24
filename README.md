@@ -97,12 +97,14 @@ Owner-only commands:
 - `/adminpanel`, `/pending`, `/usermanagement` — review queue and account overview
 - `/addadmin USER_ID`, `/removeadmin USER_ID`, `/admins` — manage admin roles
 - `/ban USER_ID`, `/unban USER_ID` — account restrictions
-- `/setlimit USER_ID COUNT` (alias: `/allow`) — custom project quota
+- `/setlimit USER_ID COUNT` (alias: `/allow`), `/resetlimit USER_ID` — set or clear a custom project quota
+- `/user USER_ID` — inspect a user's account, limits, subscription, and project count
+- `/userprojects USER_ID` — list and manage a user's projects
 - `/addsubscription USER_ID DAYS`, `/removesubscription USER_ID`, `/checksubscription USER_ID`
 - `/lockbot`, `/unlockbot` — pause/resume new uploads
 - `/channeladd @channel [invite_link]`, `/channelremove CHANNEL`, `/channels` — force-join configuration
 - `/runallcode`, `/stopall` — owner-only bulk container controls
-- Reply to a message with `/broadcast` — copy it to known users
+- Reply to a message with `/broadcast` — preview and explicitly confirm/cancel before copying it to registered users
 
 The default quota is three projects; an active owner-granted subscription allows five unless a custom quota is set. The owner account is exempt from the upload quota.
 
