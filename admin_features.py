@@ -33,15 +33,20 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         CREATE TABLE IF NOT EXISTS subscriptions (
             user_id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS force_join_channels (channel TEXT PRIMARY KEY, invite_link TEXT NOT NULL);\n        CREATE TABLE IF NOT EXISTS audit_log (
+        CREATE TABLE IF NOT EXISTS admins (user_id INTEGER PRIMARY KEY);\n        CREATE TABLE IF NOT EXISTS force_join_channels (channel TEXT PRIMARY KEY, invite_link TEXT NOT NULL);\n        CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL,
             action TEXT NOT NULL, target TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         INSERT OR IGNORE INTO bot_settings(key,value) VALUES('locked','0');
         """)
+        conn.execute("INSERT OR IGNORE INTO admins(user_id) VALUES(?)", (admin_id,))
 
     def is_owner(uid):
         return uid == admin_id
+
+    def is_admin(uid):
+        with connect() as conn:
+            return bool(conn.execute("SELECT 1 FROM admins WHERE user_id=?", (uid,)).fetchone())
 
     def audit(actor, action, target=""):
         with connect() as conn:
@@ -210,6 +215,46 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 bot.edit_message_text("🔒 Bot locked." if value == "1" else "🔓 Bot unlocked.", call.message.chat.id, call.message.message_id)
             except Exception:
                 pass
+
+
+    @bot.message_handler(commands=["addadmin"])
+    def add_admin(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /addadmin USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO admins(user_id) VALUES(?)", (uid,))
+        audit(message.from_user.id, "add_admin", uid)
+        bot.reply_to(message, f"✅ Admin added: <code>{uid}</code>.")
+
+    @bot.message_handler(commands=["removeadmin"])
+    def remove_admin(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /removeadmin USER_ID")
+            return
+        uid = int(parts[1])
+        if uid == admin_id:
+            bot.reply_to(message, "The primary owner cannot be removed.")
+            return
+        with connect() as conn:
+            conn.execute("DELETE FROM admins WHERE user_id=?", (uid,))
+        audit(message.from_user.id, "remove_admin", uid)
+        bot.reply_to(message, f"✅ Admin removed: <code>{uid}</code>.")
+
+    @bot.message_handler(commands=["admins"])
+    def list_admins(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT user_id FROM admins ORDER BY user_id").fetchall()
+        bot.reply_to(message, "👑 <b>Admins</b>\n" + "\n".join(f"• <code>{r['user_id']}</code>" for r in rows))
 
     @bot.message_handler(commands=["ban", "unban"])
     def ban_user(message):
@@ -498,5 +543,5 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     bot._aadi_host_join_keyboard = join_keyboard
 
     # Expose shared policy checks to the main upload handler.
-    bot._aadi_host_is_locked = locked
+    bot._aadi_host_is_admin = is_admin\n    bot._aadi_host_is_locked = locked
     bot._aadi_host_user_limit = user_limit
