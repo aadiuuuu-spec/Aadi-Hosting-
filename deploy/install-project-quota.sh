@@ -6,7 +6,7 @@ SERVICE_USER="${2:-${SUDO_USER:-aadi-hosting}}"
 [[ "$DATA_DIR" == /* ]] || { echo "DATA_DIR must be an absolute path." >&2; exit 1; }
 id "$SERVICE_USER" >/dev/null 2>&1 || { echo "Service user '$SERVICE_USER' does not exist." >&2; exit 1; }
 PROJECT_DATA_DIR="$(realpath -m "$DATA_DIR/project_data")"
-install -d -m 0700 "$PROJECT_DATA_DIR"
+install -d -o "$SERVICE_USER" -g "$(id -gn "$SERVICE_USER")" -m 0700 "$PROJECT_DATA_DIR"
 install -d -m 0755 /usr/local/sbin /etc/sudoers.d
 cat > /etc/aadi-hosting-project-quota.conf <<EOF
 PROJECT_DATA_DIR="$PROJECT_DATA_DIR"
