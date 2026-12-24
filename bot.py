@@ -178,9 +178,10 @@ def file_keyboard(file_id):
         types.InlineKeyboardButton("■ Stop", callback_data=f"stop:{file_id}"),
     )
     kb.row(
+        types.InlineKeyboardButton("↻ Restart", callback_data=f"restart:{file_id}"),
         types.InlineKeyboardButton("📄 Logs", callback_data=f"logs:{file_id}"),
-        types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
     )
+    kb.add(types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"))
     return kb
 
 
@@ -382,7 +383,7 @@ def manage_file(call):
             progress = bot.send_message(call.message.chat.id, f"⏳ Preparing <b>{html.escape(row['filename'])}</b>…")
             ensure_image(image)
             existing = run_docker(["inspect", "-f", "{{.State.Running}}", container_name])
-            if existing.returncode == 0 and existing.stdout.strip() == "true":
+            if action == "start" and existing.returncode == 0 and existing.stdout.strip() == "true":
                 bot.edit_message_text(
                     f"▶ <b>{html.escape(row['filename'])}</b> is already running.",
                     call.message.chat.id,
