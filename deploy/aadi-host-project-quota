@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Root helper. The root-owned config fixes the only permitted quota directory.
+CONFIG="/etc/aadi-hosting-project-quota.conf"
+[[ -r "$CONFIG" ]] || { echo "Quota helper is not configured; run deploy/install-project-quota.sh as root." >&2; exit 1; }
+# shellcheck disable=SC1090
+source "$CONFIG"
+
+[[ "${PROJECT_DATA_DIR:-}" == /* ]] || { echo "Invalid PROJECT_DATA_DIR configuration." >&2; exit 1; }
+QUOTA_SIZE_MB="${QUOTA_SIZE_MB:-128}"
+QUOTA_INODES="${QUOTA_INODES:-20000}"
+[[ "$QUOTA_SIZE_MB" =~ ^[0-9]+$ && "$QUOTA_INODES" =~ ^[0-9]+$ ]] || exit 1
+
+PROJECT_ID="${1:-}"
+[[ "$PROJECT_ID" =~ ^[0-9a-f]{12}$ ]] || { echo "Invalid project ID." >&2; exit 1; }
+
+BASE="$(realpath -m -- "$PROJECT_DATA_DIR")"
+mkdir -p -- "$BASE"
+BASE="$(realpath -- "$BASE")"
+TARGET="$BASE/$PROJECT_ID"
+mkdir -p -- "$TARGET"
+TARGET="$(realpath -- "$TARGET")"
+[[ "$TARGET" == "$BASE/$PROJECT_ID" ]] || { echo "Project path escaped quota root." >&2; exit 1; }
+
+# Project quota IDs are 31-bit; reject collisions rather than sharing quotas.
+QUOTA_ID=$(( 0x${PROJECT_ID:0:8} & 0x7fffffff ))
+(( QUOTA_ID > 0 )) || QUOTA_ID=1
+for sibling in "$BASE"/*; do
+  [[ -d "$sibling" ]] || continue
+  other="${sibling##*/}"
+  [[ "$other" =~ ^[0-9a-f]{12}$ && "$other" != "$PROJECT_ID" ]] || continue
+  other_id=$(( 0x${other:0:8} & 0x7fffffff ))
+  (( other_id > 0 )) || other_id=1
+  [[ "$other_id" != "$QUOTA_ID" ]] || { echo "Project quota ID collision; contact the host administrator." >&2; exit 1; }
+done
+
+FSTYPE="$(findmnt -n -o FSTYPE -T "$TARGET")"
+SOURCE="$(findmnt -n -o SOURCE -T "$TARGET")"
+OPTIONS="$(findmnt -n -o OPTIONS -T "$TARGET")"
+case "$FSTYPE" in
+  xfs)
+    [[ ",$OPTIONS," == *",prjquota,"* || ",$OPTIONS," == *",pquota,"* ]] || {
+      echo "XFS project quotas are not enabled; mount the data filesystem with prjquota." >&2; exit 1;
+    }
+    MOUNTPOINT="$(findmnt -n -o TARGET -T "$TARGET")"
+    xfs_quota -x -c "project -s -p $TARGET $QUOTA_ID" -c "limit -p bhard=${QUOTA_SIZE_MB}m ihard=$QUOTA_INODES $QUOTA_ID" "$MOUNTPOINT"
+    ;;
+  ext4)
+    [[ ",$OPTIONS," == *",prjquota,"* ]] || {
+      echo "ext4 project quotas are not enabled; enable the project and quota features and mount with prjquota." >&2; exit 1;
+    }
+    chattr -R -p "$QUOTA_ID" +P "$TARGET"
+    setquota -P "$QUOTA_ID" 0 "$((QUOTA_SIZE_MB * 1024))" 0 "$QUOTA_INODES" "$SOURCE"
+    ;;
+  *)
+    echo "Unsupported filesystem '$FSTYPE'. Use XFS or ext4 with project quotas enabled." >&2
+    exit 1
+    ;;
+esac
+chmod 0700 "$TARGET"
+echo "Project $PROJECT_ID limited to ${QUOTA_SIZE_MB} MiB and $QUOTA_INODES inodes."

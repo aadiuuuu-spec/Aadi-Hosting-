@@ -16,5 +16,22 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Compile check
-        run: python -m compileall -q bot.py
+      - name: Compile all Python modules
+        run: python -m compileall -q .
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Bytecode compile entry points
+        run: python -m py_compile bot.py admin_features.py dependency_manager.py
+      - name: Build Docker image
+        run: docker build -t aadi-host-ci .
+      - name: Validate quota deployment scripts
+        run: bash -n deploy/aadi-host-project-quota deploy/install-project-quota.sh
+      - name: Verify expected feature modules
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          for name in ("bot.py", "admin_features.py", "dependency_manager.py"):
+              ast.parse(Path(name).read_text(encoding="utf-8"))
+          print("Python source parsed successfully")
+          PY

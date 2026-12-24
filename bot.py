@@ -1,5 +1,10 @@
 import html
 import os
+import io
+import shutil
+import stat
+import zipfile
+from pathlib import PurePosixPath
 import sqlite3
 import subprocess
 import threading
@@ -9,6 +14,7 @@ from pathlib import Path
 
 import telebot
 from telebot import types
+from admin_features import register_admin_features
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
@@ -17,12 +23,21 @@ SUPPORT_URL = "https://t.me/Aadixbots"
 OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
+PROJECT_DATA_DIR = DATA_DIR / "project_data"
+PROJECT_QUOTA_HELPER = "/usr/local/sbin/aadi-host-project-quota"
 DB_PATH = DATA_DIR / "hosting.db"
-MAX_UPLOAD_BYTES = 1_500_000
+MAX_UPLOAD_BYTES = 20_000_000
+MAX_PROJECT_FILES = 100
+MAX_PROJECT_UNPACKED_BYTES = 10_000_000
+MAX_PROJECT_FILE_BYTES = 2_000_000
 MAX_FILES_PER_USER = 3
+HOSTING_NETWORK = os.getenv("HOSTING_NETWORK", "bridge").strip()
+if HOSTING_NETWORK == "host":
+    raise RuntimeError("HOSTING_NETWORK=host is not permitted; use bridge or an isolated custom network.")
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+PROJECT_DATA_DIR.mkdir(parents=True, exist_ok=True)
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=True, num_threads=8)
 _IMAGE_LOCKS = {}
 _IMAGE_LOCKS_GUARD = threading.Lock()
@@ -85,6 +100,97 @@ def ensure_image(image):
             raise RuntimeError(f"Could not prepare runtime image: {detail[-900:]}")
 
 
+def extract_zip_project(data, request_id):
+    """Safely extract a small ZIP project into an isolated per-project directory."""
+    project_dir = (UPLOAD_DIR / request_id).resolve()
+    if UPLOAD_DIR not in project_dir.parents:
+        raise ValueError("Invalid project directory.")
+    project_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            all_entries = archive.infolist()
+            entries = [info for info in all_entries if not info.is_dir()]
+            if not entries or len(all_entries) > MAX_PROJECT_FILES:
+                raise ValueError("ZIP must contain 1–100 files.")
+            total_size = 0
+            extracted = []
+            seen_paths = set()
+            for info in entries:
+                normalized = info.filename.replace("\\", "/")
+                member = PurePosixPath(normalized)
+                if member.is_absolute() or not member.parts or any(part in ("", ".", "..") for part in member.parts):
+                    raise ValueError("ZIP contains an unsafe file path.")
+                if ":" in member.parts[0] or info.flag_bits & 0x1:
+                    raise ValueError("ZIP contains an unsupported path or encrypted file.")
+                mode = info.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise ValueError("ZIP symlinks are not allowed.")
+                if info.file_size > MAX_PROJECT_FILE_BYTES:
+                    raise ValueError("A ZIP file exceeds the 2 MB per-file limit.")
+                total_size += info.file_size
+                if total_size > MAX_PROJECT_UNPACKED_BYTES:
+                    raise ValueError("ZIP expands beyond the 10 MB project limit.")
+                if info.file_size and (not info.compress_size or info.file_size / info.compress_size > 100):
+                    raise ValueError("ZIP compression ratio is too high.")
+                destination = (project_dir.joinpath(*member.parts)).resolve()
+                if destination in seen_paths:
+                    raise ValueError("ZIP contains duplicate file paths.")
+                seen_paths.add(destination)
+                if project_dir not in destination.parents:
+                    raise ValueError("ZIP path escapes the project directory.")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info, "r") as source:
+                    content = source.read(MAX_PROJECT_FILE_BYTES + 1)
+                if len(content) != info.file_size or len(content) > MAX_PROJECT_FILE_BYTES:
+                    raise ValueError("ZIP entry size does not match its directory record.")
+                destination.write_bytes(content)
+                extracted.append(destination)
+        candidates = [p for p in extracted if p.suffix.lower() in {".py", ".js"}]
+        preferred = [p for p in candidates if p.name.lower() in {"main.py", "app.py", "bot.py", "index.js", "server.js"}]
+        if len(preferred) == 1:
+            main_file = preferred[0]
+        elif len(candidates) == 1:
+            main_file = candidates[0]
+        else:
+            raise ValueError("ZIP must contain one clear entry point: main.py, app.py, bot.py, index.js, server.js, or exactly one script.")
+        return main_file, ("python" if main_file.suffix.lower() == ".py" else "javascript")
+    except Exception:
+        shutil.rmtree(project_dir, ignore_errors=True)
+        raise
+
+
+def project_root_for(path):
+    """Resolve the per-project directory, including nested ZIP entry points."""
+    path = Path(path).resolve()
+    if path.parent == UPLOAD_DIR:
+        return UPLOAD_DIR
+    root = path.parent
+    while root.parent != UPLOAD_DIR and UPLOAD_DIR in root.parents:
+        root = root.parent
+    return root
+
+
+def project_data_dir(file_id):
+    """Return an isolated persistent writable data directory for one project."""
+    if len(str(file_id)) != 12 or any(ch not in "0123456789abcdef" for ch in str(file_id)):
+        raise ValueError("Invalid project identifier.")
+    path = (PROJECT_DATA_DIR / str(file_id)).resolve()
+    if PROJECT_DATA_DIR.resolve() not in path.parents:
+        raise ValueError("Invalid project data path.")
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # A root-owned, narrowly scoped helper applies an actual filesystem
+    # project quota. Fail closed: never start an unmetered writable data mount.
+    result = subprocess.run(
+        ["sudo", "-n", PROJECT_QUOTA_HELPER, str(file_id)],
+        capture_output=True, text=True, timeout=20, check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(f"Could not enforce the per-project disk quota: {detail[-700:]}")
+    path.chmod(0o700)
+    return path
+
+
 def owned_file(file_id, user_id):
     with db() as conn:
         return conn.execute(
@@ -100,10 +206,15 @@ def file_keyboard(file_id):
         types.InlineKeyboardButton("■ Stop", callback_data=f"stop:{file_id}"),
     )
     kb.row(
+        types.InlineKeyboardButton("↻ Restart", callback_data=f"restart:{file_id}"),
         types.InlineKeyboardButton("📄 Logs", callback_data=f"logs:{file_id}"),
-        types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
     )
+    kb.add(types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"))
     return kb
+
+# Register administrative handlers before the catch-all project callback handler.
+register_admin_features(bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboard, UPLOAD_DIR)
+
 
 
 @bot.message_handler(commands=["start", "help"])
@@ -115,10 +226,12 @@ def start(message):
     """
     user = message.from_user
     user_id = user.id
+    with db() as conn:
+        conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
     display_name = html.escape(user.first_name or "there")
     username = f"@{html.escape(user.username)}" if user.username else "Not set"
     mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
-    role = "👑 Owner" if user_id == ADMIN_ID else "🆓 User"
+    role = "👑 Owner" if user_id == ADMIN_ID else ("🛡️ Admin" if getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id) else "🆓 User")
 
     with db() as conn:
         project_count = conn.execute(
@@ -139,12 +252,13 @@ def start(message):
         f"📁 Projects: <b>{project_count} / {MAX_FILES_PER_USER}</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         "⚡ <b>GET STARTED</b>\n"
-        "📤 Send a <code>.py</code> or <code>.js</code> file to upload it.\n"
+        "📤 Send a <code>.py</code>, <code>.js</code> or <code>.zip</code> project.\n"
+        "🕓 The owner must approve every upload before it can run.\n"
         "📂 Use /files to manage your projects.\n"
         "▶ Start • ■ Stop • 📄 View logs • 🗑 Delete\n\n"
         "🛡️ <b>Runtime protection</b>\n"
-        "Each script runs in its own restricted Docker container with network access disabled and resource limits applied.\n\n"
-        "<i>Tip: this MVP supports standalone scripts using the language standard library.</i>"
+        "Each script runs in its own restricted Docker container with resource limits and operator-configured network access.\n\n"
+        "<i>Dependencies in project manifests are installed automatically after upload approval. Use /manualinstall PROJECT_ID for additional packages.</i>"
     )
 
     kb = types.InlineKeyboardMarkup(row_width=2)
@@ -156,8 +270,12 @@ def start(message):
     bot.send_message(message.chat.id, welcome_text, reply_markup=kb, disable_web_page_preview=True)
 
 
-@bot.message_handler(commands=["files"])
+@bot.message_handler(commands=["files", "checkfiles"])
 def list_files(message):
+    user_id = message.from_user.id
+    if user_id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id) <= 0:
+        bot.reply_to(message, "⛔ Your hosting access is restricted. Contact the owner.")
+        return
     with db() as conn:
         rows = conn.execute(
             "SELECT id, filename FROM files WHERE user_id=? ORDER BY created_at DESC",
@@ -169,9 +287,14 @@ def list_files(message):
     for row in rows:
         bot.send_message(
             message.chat.id,
-            f"📁 <b>{html.escape(row['filename'])}</b>",
+            f"📁 <b>{html.escape(row['filename'])}</b>\n<code>ID: {html.escape(row['id'])}</code>",
             reply_markup=file_keyboard(row["id"]),
         )
+
+
+@bot.message_handler(commands=["uploadfile"])
+def upload_file_prompt(message):
+    bot.reply_to(message, "📤 Send your .py, .js, or validated .zip project as a Telegram document. Every upload is reviewed by the owner before it can run.")
 
 
 @bot.message_handler(content_types=["document"])
@@ -179,45 +302,83 @@ def upload(message):
     doc = message.document
     filename = Path(doc.file_name or "upload").name
     suffix = Path(filename).suffix.lower()
-    if suffix not in {".py", ".js"}:
-        bot.reply_to(message, "Only .py and .js files are supported right now.")
+    if suffix not in {".py", ".js", ".zip"}:
+        bot.reply_to(message, "Send a .py, .js, or validated .zip project.")
         return
     if doc.file_size is None or doc.file_size > MAX_UPLOAD_BYTES:
-        bot.reply_to(message, "File too large. Maximum upload size is 1.5 MB.")
+        bot.reply_to(message, "File too large. Maximum upload size is 20 MB.")
         return
 
     user_id = message.from_user.id
-    with db() as conn:
-        count = conn.execute(
-            "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
-        ).fetchone()[0]
-    if count >= MAX_FILES_PER_USER:
-        bot.reply_to(message, f"File limit reached ({MAX_FILES_PER_USER}). Delete one first.")
+    membership_check = getattr(bot, "_aadi_host_check_membership", None)
+    if user_id != ADMIN_ID and membership_check and not membership_check(user_id):
+        bot.reply_to(
+            message,
+            "🔐 Join the required channel(s) before uploading your project.",
+            reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
+        )
+        return
+    if getattr(bot, "_aadi_host_is_locked", lambda: False)() and user_id != ADMIN_ID:
+        bot.reply_to(message, "🔒 Hosting is temporarily locked by the owner.")
+        return
+    limit = getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id)
+    if limit <= 0 and user_id != ADMIN_ID:
+        bot.reply_to(message, "⛔ Your account is restricted. Contact the owner.")
         return
 
+    with db() as conn:
+        approved = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)).fetchone()[0]
+        pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)).fetchone()[0]
+    if approved + pending >= limit and user_id != ADMIN_ID:
+        bot.reply_to(message, f"Project limit reached ({limit}), including pending reviews. Delete a project or contact the owner.")
+        return
+
+    target = None
+    request_id = None
     try:
         info = bot.get_file(doc.file_id)
         data = bot.download_file(info.file_path)
         if len(data) > MAX_UPLOAD_BYTES:
             raise ValueError("File exceeds upload limit.")
-        file_id = uuid.uuid4().hex[:12]
-        safe_ext = ".py" if suffix == ".py" else ".js"
-        target = (UPLOAD_DIR / f"{file_id}{safe_ext}").resolve()
-        if UPLOAD_DIR not in target.parents:
-            raise ValueError("Invalid file path.")
-        target.write_bytes(data)
-        language = "python" if suffix == ".py" else "javascript"
+        request_id = uuid.uuid4().hex[:12]
+        if suffix == ".zip":
+            target, language = extract_zip_project(data, request_id)
+        else:
+            project_dir = (UPLOAD_DIR / request_id).resolve()
+            if UPLOAD_DIR not in project_dir.parents:
+                raise ValueError("Invalid project directory.")
+            project_dir.mkdir(parents=True, exist_ok=False)
+            safe_ext = ".py" if suffix == ".py" else ".js"
+            target = project_dir / f"main{safe_ext}"
+            target.write_bytes(data)
+            language = "python" if suffix == ".py" else "javascript"
         with db() as conn:
+            conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
             conn.execute(
-                "INSERT INTO files (id,user_id,filename,path,language) VALUES (?,?,?,?,?)",
-                (file_id, user_id, filename, str(target), language),
+                "INSERT INTO pending_uploads (id,user_id,chat_id,filename,path,language) VALUES (?,?,?,?,?,?)",
+                (request_id, user_id, message.chat.id, filename, str(target), language),
             )
-        bot.reply_to(
-            message,
-            f"✅ Uploaded <b>{html.escape(filename)}</b>",
-            reply_markup=file_keyboard(file_id),
+        review = types.InlineKeyboardMarkup()
+        review.row(
+            types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{request_id}"),
+            types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{request_id}"),
         )
+        bot.send_message(
+            ADMIN_ID,
+            f"🕓 <b>New hosting approval request</b>\\nFile: <code>{html.escape(filename)}</code>\\nUser: <code>{user_id}</code>\\nLanguage: {language}\\nRequest: <code>{request_id}</code>",
+            reply_markup=review,
+        )
+        bot.reply_to(message, "🕓 Upload received and sent to the owner for approval. You will be notified after review.")
     except Exception as exc:
+        if target is not None:
+            project_root = project_root_for(target)
+            if project_root != UPLOAD_DIR:
+                shutil.rmtree(project_root, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+        if request_id:
+            with db() as conn:
+                conn.execute("DELETE FROM pending_uploads WHERE id=?", (request_id,))
         bot.reply_to(message, f"Upload failed: <code>{html.escape(str(exc)[:250])}</code>")
 
 
@@ -230,8 +391,14 @@ def manage_file(call):
         return
 
     row = owned_file(file_id, call.from_user.id)
+    if not row and getattr(bot, "_aadi_host_is_admin", lambda uid: False)(call.from_user.id):
+        with db() as conn:
+            row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
     if not row:
-        bot.answer_callback_query(call.id, "File not found or not yours.", show_alert=True)
+        bot.answer_callback_query(call.id, "File not found or you do not have permission.", show_alert=True)
+        return
+    if call.from_user.id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(call.from_user.id) <= 0:
+        bot.answer_callback_query(call.id, "Your hosting access is restricted.", show_alert=True)
         return
 
     container_name = f"aadi-host-{row['id']}"
@@ -244,16 +411,19 @@ def manage_file(call):
     bot.answer_callback_query(call.id, "Working…")
     progress = None
     try:
-        if action == "start":
+        if action in ("start", "restart"):
+            project_root = project_root_for(path)
+            entry_path = path.name if project_root == UPLOAD_DIR else path.relative_to(project_root).as_posix()
+            container_entry = f"/app/{entry_path}"
             image, command = (
-                ("python:3.12-alpine", ["python", "-I", f"/app/{path.name}"])
+                ("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys,os;sys.path[:0]=['/deps','/app',os.path.dirname(sys.argv[1])];runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
                 if row["language"] == "python"
-                else ("node:22-alpine", ["node", f"/app/{path.name}"])
+                else ("node:22-alpine", ["node", container_entry])
             )
             progress = bot.send_message(call.message.chat.id, f"⏳ Preparing <b>{html.escape(row['filename'])}</b>…")
             ensure_image(image)
             existing = run_docker(["inspect", "-f", "{{.State.Running}}", container_name])
-            if existing.returncode == 0 and existing.stdout.strip() == "true":
+            if action == "start" and existing.returncode == 0 and existing.stdout.strip() == "true":
                 bot.edit_message_text(
                     f"▶ <b>{html.escape(row['filename'])}</b> is already running.",
                     call.message.chat.id,
@@ -261,16 +431,28 @@ def manage_file(call):
                 )
                 return
             run_docker(["rm", "-f", container_name])
+            mount_args = (
+                ["-v", f"{path}:/app/{path.name}:ro"]
+                if project_root == UPLOAD_DIR
+                else ["-v", f"{project_root}:/app:ro"]
+            )
+            dependency_dir = DATA_DIR / "dependencies" / file_id
+            if dependency_dir.is_dir() and row["language"] == "python":
+                mount_args += ["-v", f"{dependency_dir}:/deps:ro"]
+            elif (dependency_dir / "node_modules").is_dir() and row["language"] == "javascript":
+                mount_args += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
+            persistent_data = project_data_dir(file_id)
+            mount_args += ["-v", f"{persistent_data}:/data:rw"]
             args = [
                 "run", "-d", "--name", container_name,
-                "--network", "none",
+                "--network", HOSTING_NETWORK,
                 "--memory", "192m", "--memory-swap", "192m",
                 "--cpus", "0.50", "--pids-limit", "48",
-                "--read-only", "--user", "10001:10001",
+                "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
                 "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-                "-v", f"{path}:/app/{path.name}:ro",
+                *mount_args,
                 image, *command,
             ]
             result = run_docker(args, timeout=90)
@@ -296,7 +478,13 @@ def manage_file(call):
             run_docker(["rm", "-f", container_name])
             with db() as conn:
                 conn.execute("DELETE FROM files WHERE id=? AND user_id=?", (file_id, call.from_user.id))
-            path.unlink(missing_ok=True)
+            project_root = project_root_for(path)
+            if project_root != UPLOAD_DIR:
+                shutil.rmtree(project_root, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+            shutil.rmtree(DATA_DIR / "dependencies" / file_id, ignore_errors=True)
+            shutil.rmtree(PROJECT_DATA_DIR / file_id, ignore_errors=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
         else:
             bot.send_message(call.message.chat.id, "Unknown action.")

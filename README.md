@@ -8,14 +8,16 @@ A Telegram-based Python and JavaScript script manager.
 
 ## MVP features
 
-- Upload individual `.py` and `.js` files (1.5 MB maximum)
+- Upload individual `.py` / `.js` files or bounded ZIP projects (20 MB upload maximum; 10 MB extracted)
 - Per-user file ownership checks and a three-file limit
-- Start, stop, view recent logs, and delete
-- CPU, memory, process-count, read-only filesystem, and no-network restrictions for each script
+- Start, stop, restart, view recent logs, and delete
+- ZIP project support with bounded extraction and nested entry points
+- Owner-approved Python and Node.js dependency builds
+- CPU, memory, process-count, read-only source, hard-quota persistent `/data` storage for each script; network mode is operator-configurable
 - SQLite metadata storage
 - Bot token and admin ID supplied through environment variables
 
-ZIP uploads, dependency installation, billing, subscriptions, broadcasts, and web dashboards are not included in this first version.
+Billing and web dashboards are not included in this version. Subscription and owner-management commands are available in Telegram.
 
 ## Requirements
 
@@ -49,11 +51,13 @@ Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or
 
 1. Copy the repository to `/opt/aadi-hosting`.
 2. Create a dedicated Linux service account and grant it Docker access. **Membership in the Docker group is effectively root-level access.** Use a dedicated VPS and do not grant this account access to unrelated sensitive files.
-3. Copy `deploy/aadi-hosting.service` to `/etc/systemd/system/aadi-hosting.service`.
-4. Create `/etc/aadi-hosting.env` with `BOT_TOKEN`, `ADMIN_ID`, and `DATA_DIR=/opt/aadi-hosting/data`. Set permissions to `600` and ownership to the service account.
-5. Create the data directory and give it to the service account.
-6. Create the virtual environment in `/opt/aadi-hosting/.venv`, install requirements, then run `sudo systemctl daemon-reload && sudo systemctl enable --now aadi-hosting`.
-7. Check status and logs with `sudo systemctl status aadi-hosting` and `sudo journalctl -u aadi-hosting -f`.
+3. Enable filesystem project quotas on the filesystem containing `/opt/aadi-hosting/data` (XFS: mount with `prjquota`; ext4: enable the `project` feature and mount with `prjquota`). The quota helper supports only XFS and ext4 with project quotas enabled. For ext4, enable the `project` and `quota` filesystem features with `tune2fs -O project,quota /dev/DEVICE` during a maintenance window, then add `prjquota` to the filesystem's mount options. For XFS, add `prjquota` to the mount options.
+4. Install the narrowly scoped root helper: `sudo bash deploy/install-project-quota.sh /opt/aadi-hosting/data aadi-hosting`. It configures a 128 MiB and 20,000-inode hard limit per project and grants only the helper command through sudoers.
+5. Copy `deploy/aadi-hosting.service` to `/etc/systemd/system/aadi-hosting.service`.
+6. Create `/etc/aadi-hosting.env` with `BOT_TOKEN`, `ADMIN_ID`, and `DATA_DIR=/opt/aadi-hosting/data`. Set permissions to `600` and ownership to the service account.
+7. Create the data directory and give it to the service account.
+8. Create the virtual environment in `/opt/aadi-hosting/.venv`, install requirements, then run `sudo systemctl daemon-reload && sudo systemctl enable --now aadi-hosting`.
+9. Check status and logs with `sudo systemctl status aadi-hosting` and `sudo journalctl -u aadi-hosting -f`.
 
 Do not put real bot tokens in GitHub, README files, screenshots, or chat messages.
 
@@ -61,14 +65,64 @@ The account running the bot must have permission to access the Docker daemon. **
 
 ## Runtime security notes
 
-Uploaded programs are untrusted. The MVP runs them in separate Docker containers with networking disabled, resource limits, a read-only root filesystem, a non-root UID, dropped Linux capabilities, and no-new-privileges. The bot controller itself is trusted and must be protected.
+Uploaded programs and package build scripts are untrusted. Runtime containers use resource limits, a read-only root filesystem, a non-root UID, dropped Linux capabilities, and no-new-privileges. Their network is configurable with `HOSTING_NETWORK` (default `bridge`) so hosted bots can call Telegram and external APIs. The bot controller itself is trusted and must be protected.
 
-This is a baseline, not a perfect sandbox. For public multi-user hosting, use a separate worker host/VM, stronger isolation (for example, microVMs), disk quotas, audit logs, rate limits, and operational monitoring. Do not expose Docker socket access to uploaded workloads.
+This is a baseline, not a perfect sandbox. For public multi-user hosting, run the controller and build worker on a dedicated worker host/VM, use stronger isolation (for example, microVMs), audit logs, rate limits, and operational monitoring. Apply host firewall egress rules to block loopback, private/LAN, link-local, and cloud-metadata destinations while allowing only required public services. Docker bridge networking alone is not an egress security policy. Do not expose Docker socket access, bot tokens, or controller files to uploaded workloads.
 
 ## Current limitations
 
-- Only standalone Python and JavaScript files are accepted.
-- No third-party package installation is provided.
-- No persistent writable user storage is mounted into workloads.
-- Container images must be available to Docker on first launch.
-- This MVP is not production-ready for untrusted public traffic.
+- Python and JavaScript entry points are supported; ZIP projects can include local modules and assets.
+- Each project has a persistent writable `/data` directory with a hard 128 MiB and 20,000-inode filesystem project quota. Project startup fails closed if quota enforcement is not configured or supported.
+- Build and runtime images are downloaded on first use.
+- Dependency builds require outbound network access to package registries.
+- This MVP is not production-ready for untrusted public traffic. The quota installer requires root and a filesystem mounted with project quota support.
+
+
+## Owner review and account controls
+
+New uploads are stored as pending requests and are **not executable until the owner approves them**. The owner receives Approve/Reject buttons; decisions are tied to short opaque request IDs rather than project names. Pending requests survive bot restarts.
+
+Available user commands:
+- `/start`, `/help` — welcome and help
+- `/files`, `/checkfiles` — list approved projects
+- `/uploadfile` — upload instructions
+- `/myinfo` — account and quota details
+- `/subscriptions` — current plan and expiry
+- `/status`, `/ping`, `/botspeed` — service checks
+- `/statistics` — public project statistics
+- `/updateschannel`, `/contactowner` — support links
+- `/manualinstall PROJECT_ID [package1 package2 ...]` (alias: `/install`) — request owner-approved dependencies from a manifest or named packages
+
+Owner-only commands:
+- `/adminpanel`, `/pending`, `/usermanagement` — review queue and account overview
+- `/addadmin USER_ID`, `/removeadmin USER_ID`, `/admins` — manage admin roles
+- `/ban USER_ID`, `/unban USER_ID` — account restrictions
+- `/setlimit USER_ID COUNT` (alias: `/allow`), `/resetlimit USER_ID` — set or clear a custom project quota
+- `/user USER_ID` — inspect a user's account, limits, subscription, and project count
+- `/userprojects USER_ID` — list and manage a user's projects
+- `/addsubscription USER_ID DAYS`, `/removesubscription USER_ID`, `/checksubscription USER_ID`
+- `/lockbot`, `/unlockbot` — pause/resume new uploads
+- `/channeladd @channel [invite_link]`, `/channelremove CHANNEL`, `/channels` — force-join configuration
+- `/runallcode`, `/stopall` — owner-only bulk container controls
+- Reply to a message with `/broadcast` — preview and explicitly confirm/cancel before copying it to registered users
+
+The default quota is three projects; an active owner-granted subscription allows five unless a custom quota is set. The owner account is exempt from the upload quota.
+
+## Dependency installation workflow
+
+When the owner approves an upload, the bot automatically detects `requirements.txt` / `pyproject.toml` for Python or `package.json` for Node.js and installs declared dependencies. No `/manualinstall` command is needed for those manifests. If no manifest exists, users can still run `/manualinstall PROJECT_ID package1 package2` to request packages; the owner must approve that request.
+
+- Python: `requirements.txt` or `pyproject.toml`, plus explicitly requested package specs.
+- Node.js: `package.json` and optional `package-lock.json`, plus explicitly requested packages.
+- At most 20 manually named packages per request.
+- Builds have a 10-minute timeout, 512 MB memory limit, 1 CPU, 128 process limit, and 200 MB installed-dependency cap.
+- Project source is mounted read-only; only a fresh staging dependency directory is writable. Runtime data is written separately under `/data`, capped at 128 MiB and 20,000 inodes per project by filesystem project quotas.
+- Build containers are disposable, run as non-root, drop capabilities, and receive no bot token, application secrets, or Docker socket.
+- On success, the staged dependencies are attached read-only to the project's runtime container. Restart the project to load them.
+- Each runtime gets a project-specific persistent `/data` mount for SQLite databases, sessions, downloads, and other writable application data. Source remains read-only.
+
+Package build scripts execute third-party code. The builder has outbound access to package registries, so deploy it on a dedicated worker and enforce host-level egress filtering before accepting public users. These controls reduce exposure but do not make arbitrary package builds risk-free.
+
+## Deliberate security boundary
+
+The uploaded archive's broad host-process execution and unrestricted host package installation are not used. User programs and dependency builds run only inside restricted Docker containers. Approval is an administrative gate, not a sandbox. This project is still an MVP and needs a dedicated worker, egress firewalling, and stronger isolation before being exposed as a public multi-tenant hosting service.

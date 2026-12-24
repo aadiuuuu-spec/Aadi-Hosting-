@@ -1,0 +1,849 @@
+import html
+import json
+import os
+import sqlite3
+import shutil
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from contextlib import contextmanager
+
+from telebot import types
+
+def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard, upload_dir):
+    @contextmanager
+    def connect():
+        conn = sqlite3.connect(db_path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=15000")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    with connect() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS pending_uploads (
+            id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+            filename TEXT NOT NULL, path TEXT NOT NULL, language TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS user_controls (
+            user_id INTEGER PRIMARY KEY, banned INTEGER NOT NULL DEFAULT 0,
+            file_limit INTEGER, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS bot_settings (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            user_id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS admins (user_id INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS force_join_channels (channel TEXT PRIMARY KEY, invite_link TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS dependency_requests (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+            chat_id INTEGER NOT NULL, language TEXT NOT NULL, packages TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS pending_broadcasts (
+            id TEXT PRIMARY KEY, actor_id INTEGER NOT NULL, source_chat_id INTEGER NOT NULL,
+            source_message_id INTEGER NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL,
+            action TEXT NOT NULL, target TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT OR IGNORE INTO bot_settings(key,value) VALUES('locked','0');
+        """)
+        conn.execute("INSERT OR IGNORE INTO admins(user_id) VALUES(?)", (admin_id,))
+
+    def is_owner(uid):
+        return uid == admin_id
+
+    def is_admin(uid):
+        with connect() as conn:
+            return bool(conn.execute("SELECT 1 FROM admins WHERE user_id=?", (uid,)).fetchone())
+
+    def audit(actor, action, target=""):
+        with connect() as conn:
+            conn.execute("INSERT INTO audit_log(actor_id,action,target) VALUES(?,?,?)",
+                         (actor, action, str(target)[:250]))
+
+    def locked():
+        with connect() as conn:
+            row = conn.execute("SELECT value FROM bot_settings WHERE key='locked'").fetchone()
+        return bool(row and row["value"] == "1")
+
+    def user_limit(uid):
+        from datetime import datetime, timezone
+        with connect() as conn:
+            row = conn.execute("SELECT file_limit,banned FROM user_controls WHERE user_id=?", (uid,)).fetchone()
+            sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+        if row and row["banned"]:
+            return 0
+        custom = row["file_limit"] if row and row["file_limit"] is not None else None
+        subscribed = False
+        if sub:
+            try:
+                expiry = datetime.fromisoformat(sub["expires_at"])
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                subscribed = expiry > datetime.now(timezone.utc)
+            except ValueError:
+                subscribed = False
+        plan_limit = max(default_limit, 5) if subscribed else default_limit
+        return custom if custom is not None else plan_limit
+
+    def owner_only(message):
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return False
+        return True
+
+    @bot.message_handler(commands=["status", "ping"])
+    def status(message):
+        if message.text and message.text.split()[0].split("@")[0] == "/ping":
+            bot.reply_to(message, "🏓 Pong! Aadi X Host is online.")
+            return
+        with connect() as conn:
+            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
+        bot.reply_to(message, f"🟢 <b>Bot online</b>\n👥 Users: {users}\n📁 Approved projects: {projects}\n🕓 Pending approvals: {pending}\n🔒 Locked: {'Yes' if locked() else 'No'}")
+
+    @bot.message_handler(commands=["botspeed"])
+    def botspeed(message):
+        started = time.monotonic()
+        sent = bot.reply_to(message, "⚡ Checking response speed…")
+        elapsed = (time.monotonic() - started) * 1000
+        bot.edit_message_text(f"⚡ Telegram response: <b>{elapsed:.0f} ms</b>", message.chat.id, sent.message_id)
+
+    @bot.message_handler(commands=["myinfo"])
+    def myinfo(message):
+        uid = message.from_user.id
+        with connect() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+            sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+        bot.reply_to(message, f"👤 <b>Your account</b>\nID: <code>{uid}</code>\nProjects: {count}/{user_limit(uid)}\nPending: {pending}\nSubscription: {html.escape(sub['expires_at']) if sub else 'Free'}")
+
+    @bot.message_handler(commands=["statistics"])
+    def statistics(message):
+        with connect() as conn:
+            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
+            banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
+        bot.reply_to(message, f"📊 <b>Aadi X Host statistics</b>\nUsers: {users}\nProjects: {projects}\nPending: {pending}\nBanned: {banned}")
+
+    @bot.message_handler(commands=["updateschannel"])
+    def updates(message):
+        bot.reply_to(message, "📢 Updates: https://t.me/Aadixbots")
+
+    @bot.message_handler(commands=["contactowner"])
+    def contact(message):
+        bot.reply_to(message, "💬 Contact owner: https://t.me/Chocopie_paglu")
+
+    @bot.message_handler(commands=["admin", "adminpanel"])
+    def admin_panel(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
+            banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
+        kb = types.InlineKeyboardMarkup(row_width=2)
+        kb.add(types.InlineKeyboardButton("🕓 Pending approvals", callback_data="adm:pending"))
+        kb.add(types.InlineKeyboardButton("🔒 Lock bot" if not locked() else "🔓 Unlock bot", callback_data="adm:toggle_lock"))
+        bot.reply_to(message, f"👑 <b>Owner panel</b>\nUsers: {users}\nProjects: {projects}\nPending: {pending}\nBanned: {banned}\n\nCommands: /ban ID, /unban ID, /setlimit ID COUNT, /broadcast (reply to a message)", reply_markup=kb)
+
+    @bot.message_handler(commands=["pending"])
+    def pending_cmd(message):
+        if not owner_only(message):
+            return
+        show_pending(message.chat.id)
+
+    def show_pending(chat_id):
+        with connect() as conn:
+            rows = conn.execute("SELECT * FROM pending_uploads ORDER BY created_at ASC LIMIT 30").fetchall()
+        if not rows:
+            bot.send_message(chat_id, "✅ No pending uploads.")
+            return
+        for row in rows:
+            kb = types.InlineKeyboardMarkup()
+            kb.row(types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{row['id']}"),
+                   types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
+            bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
+
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:")))
+    def admin_callbacks(call):
+        if not is_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
+            return
+        if call.data.startswith("broadcast:"):
+            _, decision, request_id = call.data.split(":", 2)
+            with connect() as conn:
+                pending = conn.execute("SELECT * FROM pending_broadcasts WHERE id=? AND actor_id=?", (request_id, call.from_user.id)).fetchone()
+                if pending:
+                    conn.execute("DELETE FROM pending_broadcasts WHERE id=?", (request_id,))
+            if not pending:
+                bot.answer_callback_query(call.id, "Broadcast request expired.", show_alert=True)
+                return
+            bot.answer_callback_query(call.id, "Broadcast cancelled." if decision == "no" else "Broadcast started.")
+            try:
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+            except Exception:
+                pass
+            if decision == "no":
+                audit(call.from_user.id, "cancel_broadcast", request_id)
+                bot.send_message(call.message.chat.id, "Broadcast cancelled.")
+                return
+            with connect() as conn:
+                ids = [r[0] for r in conn.execute("SELECT user_id FROM user_controls ORDER BY user_id").fetchall()]
+            sent = failed = 0
+            for uid in ids:
+                try:
+                    bot.copy_message(uid, pending["source_chat_id"], pending["source_message_id"])
+                    sent += 1
+                except Exception:
+                    failed += 1
+            audit(call.from_user.id, "broadcast", f"sent={sent},failed={failed}")
+            bot.send_message(call.message.chat.id, f"📢 Broadcast complete. Sent: {sent}; failed: {failed}.")
+            return
+        if call.data.startswith("depapproval:"):
+            _, decision, request_id = call.data.split(":", 2)
+            with connect() as conn:
+                request = conn.execute("SELECT * FROM dependency_requests WHERE id=? AND status='pending'", (request_id,)).fetchone()
+                if not request:
+                    bot.answer_callback_query(call.id, "Request already processed.", show_alert=True)
+                    return
+                project = conn.execute(
+                    "SELECT * FROM files WHERE id=? AND user_id=?",
+                    (request["project_id"], request["user_id"]),
+                ).fetchone()
+                if decision == "yes" and not project:
+                    bot.answer_callback_query(call.id, "Project no longer exists.", show_alert=True)
+                    return
+                if decision == "no":
+                    conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
+                else:
+                    conn.execute("UPDATE dependency_requests SET status='building' WHERE id=?", (request_id,))
+            if decision == "no":
+                audit(call.from_user.id, "reject_dependency_request", request_id)
+                bot.send_message(request["chat_id"], "✖ Your dependency installation request was rejected.")
+                bot.answer_callback_query(call.id, "Rejected.")
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+                return
+            bot.answer_callback_query(call.id, "Dependency build started. Results will be sent when ready.")
+            progress = None
+            try:
+                progress = bot.send_message(call.message.chat.id, f"⏳ Building dependencies for <code>{html.escape(project['filename'])}</code>…")
+                project_path = Path(project["path"]).resolve()
+                upload_root = Path(upload_dir).resolve()
+                if upload_root not in project_path.parents or not project_path.is_file():
+                    raise ValueError("Project files are no longer available.")
+                project_root = project_path.parent
+                while project_root.parent != upload_root and upload_root in project_root.parents:
+                    project_root = project_root.parent
+                from dependency_manager import install_project_dependencies
+                packages = json.loads(request["packages"])
+                result = install_project_dependencies(
+                    project["id"], project_path, project["language"], Path(upload_dir).parent,
+                    packages=packages, project_root=project_root,
+                )
+                with connect() as conn:
+                    conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
+                audit(call.from_user.id, "approve_dependency_request", request_id)
+                try:
+                    bot.send_message(request["chat_id"], f"✅ Dependencies ready for <code>{html.escape(project['filename'])}</code>. Restart the project from /files to load them.\n<pre>{html.escape(result[-2200:])}</pre>")
+                except Exception:
+                    pass
+                if progress:
+                    try:
+                        bot.edit_message_text("✅ Dependency build completed. Restart the project to load the packages.", call.message.chat.id, progress.message_id)
+                    except Exception:
+                        pass
+            except Exception as exc:
+                with connect() as conn:
+                    conn.execute("UPDATE dependency_requests SET status='failed' WHERE id=?", (request_id,))
+                audit(call.from_user.id, "dependency_build_failed", request_id)
+                try:
+                    bot.send_message(request["chat_id"], f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>")
+                except Exception:
+                    pass
+                if progress:
+                    try:
+                        bot.edit_message_text(f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>", call.message.chat.id, progress.message_id)
+                    except Exception:
+                        pass
+            bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+            return
+        if call.data.startswith("approval:"):
+            _, decision, request_id = call.data.split(":", 2)
+            with connect() as conn:
+                row = conn.execute("SELECT * FROM pending_uploads WHERE id=?", (request_id,)).fetchone()
+                if not row:
+                    bot.answer_callback_query(call.id, "Request already processed.", show_alert=True)
+                    return
+                if decision == "yes":
+                    current = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (row["user_id"],)).fetchone()[0]
+                    if row["user_id"] != admin_id and current >= user_limit(row["user_id"]):
+                        bot.answer_callback_query(call.id, "User quota reached; increase limit first.", show_alert=True)
+                        return
+                    conn.execute("INSERT INTO files(id,user_id,filename,path,language) VALUES(?,?,?,?,?)",
+                                 (row["id"], row["user_id"], row["filename"], row["path"], row["language"]))
+                    text = "✅ Your upload was approved. Use /files to manage it."
+                    action = "approve_upload"
+                else:
+                    rejected_path = Path(row["path"]).resolve()
+                    upload_root = Path(upload_dir).resolve()
+                    project_root = rejected_path.parent
+                    while project_root.parent != upload_root and upload_root in project_root.parents:
+                        project_root = project_root.parent
+                    if project_root != upload_root and upload_root in project_root.parents:
+                        shutil.rmtree(project_root, ignore_errors=True)
+                    elif upload_root in rejected_path.parents:
+                        rejected_path.unlink(missing_ok=True)
+                    text = "✖ Your upload was rejected by the owner."
+                    action = "reject_upload"
+                conn.execute("DELETE FROM pending_uploads WHERE id=?", (request_id,))
+            audit(call.from_user.id, action, f"{request_id}:{row['user_id']}")
+            try:
+                bot.send_message(row["chat_id"], text)
+            except Exception:
+                pass
+            bot.answer_callback_query(call.id, "Upload decision saved. Checking dependencies…")
+
+            # Upload approval also authorizes an automatic manifest-based dependency
+            # build. No manifest means no package installation is attempted.
+            if decision == "yes":
+                approved_path = Path(row["path"]).resolve()
+                upload_root = Path(upload_dir).resolve()
+                project_root = approved_path.parent
+                while project_root.parent != upload_root and upload_root in project_root.parents:
+                    project_root = project_root.parent
+                from dependency_manager import has_dependency_manifest
+                if has_dependency_manifest(project_root, row["language"]):
+                    progress = None
+                    try:
+                        progress = bot.send_message(
+                            row["chat_id"],
+                            "📦 Upload approved. Dependency manifest detected; installing packages automatically…",
+                        )
+                        from dependency_manager import install_project_dependencies
+                        result = install_project_dependencies(
+                            row["id"], approved_path, row["language"], Path(upload_dir).parent,
+                            packages=(), project_root=project_root,
+                        )
+                        bot.send_message(
+                            row["chat_id"],
+                            "✅ Automatic dependency installation completed. Use /files to start or restart the project.\\n"
+                            f"<pre>{html.escape(result[-1800:])}</pre>",
+                        )
+                        audit(call.from_user.id, "auto_install_dependencies", row["id"])
+                    except Exception as exc:
+                        bot.send_message(
+                            row["chat_id"],
+                            "⚠️ Upload approved, but automatic dependency installation failed. "
+                            "You can fix the manifest and use /manualinstall again.\\n"
+                            f"<pre>{html.escape(str(exc)[-1800:])}</pre>",
+                        )
+                        audit(call.from_user.id, "auto_install_failed", row["id"])
+            try:
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+            except Exception:
+                pass
+            return
+        if call.data == "adm:pending":
+            bot.answer_callback_query(call.id)
+            show_pending(call.message.chat.id)
+        elif call.data == "adm:toggle_lock":
+            value = "0" if locked() else "1"
+            with connect() as conn:
+                conn.execute("UPDATE bot_settings SET value=? WHERE key='locked'", (value,))
+            audit(call.from_user.id, "lock_bot" if value == "1" else "unlock_bot")
+            bot.answer_callback_query(call.id, "Bot locked." if value == "1" else "Bot unlocked.")
+            try:
+                bot.edit_message_text("🔒 Bot locked." if value == "1" else "🔓 Bot unlocked.", call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+
+
+    @bot.message_handler(commands=["addadmin"])
+    def add_admin(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /addadmin USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO admins(user_id) VALUES(?)", (uid,))
+        audit(message.from_user.id, "add_admin", uid)
+        bot.reply_to(message, f"✅ Admin added: <code>{uid}</code>.")
+
+    @bot.message_handler(commands=["removeadmin"])
+    def remove_admin(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /removeadmin USER_ID")
+            return
+        uid = int(parts[1])
+        if uid == admin_id:
+            bot.reply_to(message, "The primary owner cannot be removed.")
+            return
+        with connect() as conn:
+            conn.execute("DELETE FROM admins WHERE user_id=?", (uid,))
+        audit(message.from_user.id, "remove_admin", uid)
+        bot.reply_to(message, f"✅ Admin removed: <code>{uid}</code>.")
+
+    @bot.message_handler(commands=["admins"])
+    def list_admins(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT user_id FROM admins ORDER BY user_id").fetchall()
+        bot.reply_to(message, "👑 <b>Admins</b>\n" + "\n".join(f"• <code>{r['user_id']}</code>" for r in rows))
+
+    @bot.message_handler(commands=["ban", "unban"])
+    def ban_user(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /ban USER_ID or /unban USER_ID")
+            return
+        uid = int(parts[1])
+        banned = parts[0].split("@")[0] == "/ban"
+        with connect() as conn:
+            conn.execute("INSERT INTO user_controls(user_id,banned) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET banned=excluded.banned,updated_at=CURRENT_TIMESTAMP", (uid, int(banned)))
+            projects = conn.execute("SELECT id FROM files WHERE user_id=?", (uid,)).fetchall() if banned else []
+        if banned:
+            for project in projects:
+                try:
+                    subprocess.run(["docker", "rm", "-f", f"aadi-host-{project['id']}"], capture_output=True, text=True, timeout=20)
+                except Exception:
+                    pass
+        audit(message.from_user.id, "ban_user" if banned else "unban_user", uid)
+        bot.reply_to(message, f"{'🚫 Banned' if banned else '✅ Unbanned'} <code>{uid}</code>.")
+
+    @bot.message_handler(commands=["setlimit", "allow"])
+    def set_limit(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            bot.reply_to(message, "Usage: /setlimit USER_ID COUNT")
+            return
+        uid, limit = int(parts[1]), min(int(parts[2]), 100)
+        with connect() as conn:
+            conn.execute("INSERT INTO user_controls(user_id,file_limit) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET file_limit=excluded.file_limit,updated_at=CURRENT_TIMESTAMP", (uid, limit))
+        audit(message.from_user.id, "set_user_limit", f"{uid}:{limit}")
+        bot.reply_to(message, f"✅ User <code>{uid}</code> limit set to {limit}.")
+
+    @bot.message_handler(commands=["broadcast"])
+    def broadcast(message):
+        if not owner_only(message):
+            return
+        if not message.reply_to_message:
+            bot.reply_to(message, "Reply to a message with /broadcast to send it to known users.")
+            return
+        request_id = uuid.uuid4().hex[:12]
+        with connect() as conn:
+            conn.execute(
+                "INSERT INTO pending_broadcasts(id,actor_id,source_chat_id,source_message_id) VALUES(?,?,?,?)",
+                (request_id, message.from_user.id, message.chat.id, message.reply_to_message.message_id),
+            )
+        kb = types.InlineKeyboardMarkup()
+        kb.row(
+            types.InlineKeyboardButton("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
+            types.InlineKeyboardButton("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
+        )
+        bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\\nThis will copy your replied message to every user registered with the bot.", reply_markup=kb)
+
+
+
+
+    @bot.message_handler(commands=["user", "userprofile"])
+    def user_profile(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /user USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            projects = conn.execute("SELECT id,filename,language,created_at FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+            pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+            control = conn.execute("SELECT banned,file_limit FROM user_controls WHERE user_id=?", (uid,)).fetchone()
+            sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+        status = "Banned" if control and control["banned"] else "Active"
+        custom = control["file_limit"] if control else None
+        limit = custom if custom is not None else user_limit(uid)
+        lines = [f"👤 <b>User profile</b>", f"ID: <code>{uid}</code>", f"Status: {status}",
+                 f"Projects: {len(projects)} / {limit}", f"Pending uploads: {pending}",
+                 f"Subscription: {html.escape(sub['expires_at']) if sub else 'Free'}"]
+        bot.reply_to(message, "\\n".join(lines))
+
+    @bot.message_handler(commands=["userprojects"])
+    def user_projects(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /userprojects USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            rows = conn.execute("SELECT id,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+        if not rows:
+            bot.reply_to(message, "This user has no approved projects.")
+            return
+        bot.send_message(message.chat.id, f"📁 <b>Projects for</b> <code>{uid}</code>")
+        for row in rows:
+            kb = file_keyboard(row["id"])
+            bot.send_message(message.chat.id,
+                f"<b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\\n<code>{row['id']}</code>",
+                reply_markup=kb)
+
+    @bot.message_handler(commands=["resetlimit"])
+    def reset_user_limit(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /resetlimit USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            conn.execute("UPDATE user_controls SET file_limit=NULL,updated_at=CURRENT_TIMESTAMP WHERE user_id=?", (uid,))
+        audit(message.from_user.id, "reset_user_limit", uid)
+        bot.reply_to(message, f"✅ Custom project limit cleared for <code>{uid}</code>. The default/subscription limit now applies.")
+
+    @bot.message_handler(commands=["lockbot", "unlockbot"])
+    def lock_commands(message):
+        if not owner_only(message):
+            return
+        value = "1" if message.text.split()[0].split("@")[0] == "/lockbot" else "0"
+        with connect() as conn:
+            conn.execute("UPDATE bot_settings SET value=? WHERE key='locked'", (value,))
+        audit(message.from_user.id, "lock_bot" if value == "1" else "unlock_bot")
+        bot.reply_to(message, "🔒 Uploads locked." if value == "1" else "🔓 Uploads unlocked.")
+
+
+    @bot.message_handler(commands=["subscriptions"])
+    def my_subscription(message):
+        uid = message.from_user.id
+        with connect() as conn:
+            row = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+        if not row:
+            bot.reply_to(message, f"🆓 Free plan · project limit {user_limit(uid)}.")
+            return
+        from datetime import datetime, timezone
+        try:
+            expiry = datetime.fromisoformat(row["expires_at"])
+            active = expiry > datetime.now(timezone.utc)
+        except ValueError:
+            active = False
+        bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
+
+
+    @bot.message_handler(commands=["manualinstall", "install"])
+    def manual_install_request(message):
+        parts = (message.text or "").split()
+        if len(parts) < 2:
+            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\nUse /files to find your project ID. Leave packages blank to install from requirements.txt, pyproject.toml, or package.json.")
+            return
+        project_id = parts[1].strip()
+        packages = parts[2:]
+        if len(packages) > 20:
+            bot.reply_to(message, "Maximum 20 packages per request.")
+            return
+        with connect() as conn:
+            project = conn.execute(
+                "SELECT * FROM files WHERE id=? AND user_id=?",
+                (project_id, message.from_user.id),
+            ).fetchone()
+            if not project and is_admin(message.from_user.id):
+                project = conn.execute("SELECT * FROM files WHERE id=?", (project_id,)).fetchone()
+        if not project:
+            bot.reply_to(message, "Project not found. Use /files and copy the ID shown under your project.")
+            return
+        from dependency_manager import validate_packages
+        try:
+            packages = validate_packages(project["language"], packages)
+        except ValueError as exc:
+            bot.reply_to(message, html.escape(str(exc)))
+            return
+        request_id = uuid.uuid4().hex[:12]
+        with connect() as conn:
+            pending = conn.execute(
+                "SELECT 1 FROM dependency_requests WHERE project_id=? AND status IN ('pending','building')",
+                (project_id,),
+            ).fetchone()
+            if pending:
+                bot.reply_to(message, "A dependency request for this project is already awaiting review or installation.")
+                return
+            conn.execute(
+                "INSERT INTO dependency_requests(id,project_id,user_id,chat_id,language,packages) VALUES(?,?,?,?,?,?)",
+                (request_id, project_id, project["user_id"], message.chat.id, project["language"], json.dumps(packages)),
+            )
+        keyboard = types.InlineKeyboardMarkup()
+        keyboard.row(
+            types.InlineKeyboardButton("✅ Approve install", callback_data=f"depapproval:yes:{request_id}"),
+            types.InlineKeyboardButton("✖ Reject", callback_data=f"depapproval:no:{request_id}"),
+        )
+        package_text = ", ".join(packages) if packages else "Read project dependency manifest"
+        bot.send_message(
+            admin_id,
+            f"📦 <b>Dependency installation approval</b>\nProject: <code>{html.escape(project['filename'])}</code> (<code>{project_id}</code>)\nUser: <code>{project['user_id']}</code>\nPackages: <code>{html.escape(package_text)}</code>\nRequest: <code>{request_id}</code>\n\nBuild runs in a disposable restricted container with no bot credentials or Docker socket.",
+            reply_markup=keyboard,
+        )
+        bot.reply_to(message, "🕓 Dependency request sent to the owner for approval.")
+
+    @bot.message_handler(commands=["addsubscription"])
+    def add_subscription(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            bot.reply_to(message, "Usage: /addsubscription USER_ID DAYS")
+            return
+        from datetime import datetime, timedelta, timezone
+        uid, days = int(parts[1]), min(int(parts[2]), 3650)
+        expiry = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+        with connect() as conn:
+            conn.execute("INSERT INTO subscriptions(user_id,expires_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at", (uid, expiry))
+        audit(message.from_user.id, "add_subscription", f"{uid}:{days}")
+        bot.reply_to(message, f"💳 Subscription active for <code>{uid}</code> until <code>{expiry[:10]}</code>.")
+
+    @bot.message_handler(commands=["removesubscription"])
+    def remove_subscription(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /removesubscription USER_ID")
+            return
+        uid = int(parts[1])
+        with connect() as conn:
+            conn.execute("DELETE FROM subscriptions WHERE user_id=?", (uid,))
+        audit(message.from_user.id, "remove_subscription", uid)
+        bot.reply_to(message, f"Subscription removed for <code>{uid}</code>.")
+
+    @bot.message_handler(commands=["checksubscription"])
+    def check_subscription(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            bot.reply_to(message, "Usage: /checksubscription USER_ID")
+            return
+        with connect() as conn:
+            row = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (int(parts[1]),)).fetchone()
+        if not row:
+            bot.reply_to(message, "No subscription found.")
+            return
+        bot.reply_to(message, f"Subscription expiry: <code>{html.escape(row['expires_at'])}</code>")
+
+
+    def member_of_required_channels(uid):
+        with connect() as conn:
+            channels = conn.execute("SELECT channel FROM force_join_channels").fetchall()
+        for item in channels:
+            try:
+                status = bot.get_chat_member(item["channel"], uid).status
+                if status not in ("creator", "administrator", "member"):
+                    return False
+            except Exception:
+                return False
+        return True
+
+    def join_keyboard():
+        kb = types.InlineKeyboardMarkup()
+        with connect() as conn:
+            channels = conn.execute("SELECT channel,invite_link FROM force_join_channels").fetchall()
+        for item in channels:
+            kb.add(types.InlineKeyboardButton("📢 Join channel", url=item["invite_link"]))
+        kb.add(types.InlineKeyboardButton("🔄 I have joined", callback_data="join:check"))
+        return kb
+
+    @bot.message_handler(commands=["channeladd"])
+    def channel_add(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) not in (2, 3):
+            bot.reply_to(message, "Usage: /channeladd @channel [invite_link]")
+            return
+        channel = parts[1]
+        try:
+            chat = bot.get_chat(channel)
+            invite = parts[2] if len(parts) == 3 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
+            if not invite:
+                bot.reply_to(message, "Private channels require an invite link: /channeladd CHANNEL_ID INVITE_LINK")
+                return
+            with connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO force_join_channels(channel,invite_link) VALUES(?,?)", (str(chat.id), invite))
+            audit(message.from_user.id, "force_join_add", chat.id)
+            bot.reply_to(message, f"✅ Force-join channel added: <b>{html.escape(chat.title or channel)}</b>")
+        except Exception as exc:
+            bot.reply_to(message, f"Could not add channel: <code>{html.escape(str(exc)[:200])}</code>")
+
+    @bot.message_handler(commands=["channelremove"])
+    def channel_remove(message):
+        if not owner_only(message):
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2:
+            bot.reply_to(message, "Usage: /channelremove @channel_or_chat_id")
+            return
+        channel = parts[1]
+        try:
+            chat = bot.get_chat(channel)
+            channel_id = str(chat.id)
+        except Exception:
+            channel_id = channel
+        with connect() as conn:
+            conn.execute("DELETE FROM force_join_channels WHERE channel=?", (channel_id,))
+        audit(message.from_user.id, "force_join_remove", channel_id)
+        bot.reply_to(message, "✅ Force-join channel removed.")
+
+    @bot.message_handler(commands=["channels"])
+    def channel_list(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT channel,invite_link FROM force_join_channels ORDER BY channel").fetchall()
+        if not rows:
+            bot.reply_to(message, "No force-join channels configured.")
+            return
+        bot.reply_to(message, "\n".join(f"• <code>{html.escape(r['channel'])}</code> — {html.escape(r['invite_link'])}" for r in rows))
+
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data == "join:check")
+    def join_check_callback(call):
+        if member_of_required_channels(call.from_user.id):
+            bot.answer_callback_query(call.id, "Membership verified.")
+            bot.send_message(call.message.chat.id, "✅ Membership verified. You can upload your project now.")
+        else:
+            bot.answer_callback_query(call.id, "Join every required channel first.", show_alert=True)
+
+    @bot.message_handler(commands=["usermanagement"])
+    def user_management(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT user_id,banned,file_limit FROM user_controls ORDER BY updated_at DESC LIMIT 30").fetchall()
+        if not rows:
+            bot.reply_to(message, "No registered users yet.")
+            return
+        lines = ["👥 <b>Recent registered users</b>"]
+        for row in rows:
+            lines.append(f"• <code>{row['user_id']}</code> · {'🚫 banned' if row['banned'] else 'active'} · limit {row['file_limit'] if row['file_limit'] is not None else user_limit(row['user_id'])}")
+        bot.reply_to(message, "\n".join(lines))
+
+    @bot.message_handler(commands=["runallcode"])
+    def run_all_projects(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT * FROM files ORDER BY created_at ASC").fetchall()
+        started = skipped = failed = 0
+        root = Path(upload_dir).resolve()
+        for row in rows:
+            path = Path(row["path"]).resolve()
+            if not path.is_file() or root not in path.parents:
+                skipped += 1
+                continue
+            name = f"aadi-host-{row['id']}"
+            project_root = path.parent
+            while project_root.parent != root and root in project_root.parents:
+                project_root = project_root.parent
+            entry_path = path.name if project_root == root else path.relative_to(project_root).as_posix()
+            container_entry = f"/app/{entry_path}"
+            image, command = (("python:3.12-alpine", ["python", "-I", "-c", "import runpy,sys,os;sys.path[:0]=['/deps','/app',os.path.dirname(sys.argv[1])];runpy.run_path(sys.argv[1],run_name='__main__')", container_entry])
+                              if row["language"] == "python"
+                              else ("node:22-alpine", ["node", container_entry]))
+            try:
+                check = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name], capture_output=True, text=True, timeout=10)
+                if check.returncode == 0 and check.stdout.strip() == "true":
+                    skipped += 1
+                    continue
+                image_check = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True, timeout=10)
+                if image_check.returncode != 0:
+                    pull = subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=180)
+                    if pull.returncode != 0:
+                        failed += 1
+                        continue
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=15)
+                mount = (["-v", f"{path}:/app/{path.name}:ro"] if project_root == root
+                         else ["-v", f"{project_root}:/app:ro"])
+                project_data = Path(upload_dir).resolve().parent / "project_data" / row["id"]
+                if len(row["id"]) != 12 or any(ch not in "0123456789abcdef" for ch in row["id"]):
+                    raise ValueError("Invalid project identifier.")
+                project_data.mkdir(parents=True, exist_ok=True, mode=0o700)
+                quota = subprocess.run(
+                    ["sudo", "-n", "/usr/local/sbin/aadi-host-project-quota", row["id"]],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                if quota.returncode != 0:
+                    raise RuntimeError(f"Project disk quota unavailable: {(quota.stderr or quota.stdout)[-500:]}")
+                project_data.chmod(0o700)
+                mount += ["-v", f"{project_data}:/data:rw"]
+                dependency_dir = Path(upload_dir).resolve().parent / "dependencies" / row["id"]
+                if dependency_dir.is_dir() and row["language"] == "python":
+                    mount += ["-v", f"{dependency_dir}:/deps:ro"]
+                elif (dependency_dir / "node_modules").is_dir() and row["language"] == "javascript":
+                    mount += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
+                args = ["docker", "run", "-d", "--name", name, "--network", os.getenv("HOSTING_NETWORK", "bridge"),
+                        "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
+                        "--pids-limit", "48", "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
+                        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                        "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
+                        "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", *mount, image, *command]
+                result = subprocess.run(args, capture_output=True, text=True, timeout=90)
+                if result.returncode == 0:
+                    started += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+        audit(message.from_user.id, "run_all_projects", f"started={started},skipped={skipped},failed={failed}")
+        bot.reply_to(message, f"▶ Run-all complete\nStarted: {started}\nAlready running/skipped: {skipped}\nFailed: {failed}")
+
+    @bot.message_handler(commands=["stopall"])
+    def stop_all_projects(message):
+        if not owner_only(message):
+            return
+        with connect() as conn:
+            rows = conn.execute("SELECT id FROM files").fetchall()
+        stopped = failed = 0
+        for row in rows:
+            try:
+                result = subprocess.run(["docker", "rm", "-f", f"aadi-host-{row['id']}"], capture_output=True, text=True, timeout=20)
+                if result.returncode in (0, 1):
+                    stopped += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+        audit(message.from_user.id, "stop_all_projects", f"stopped={stopped},failed={failed}")
+        bot.reply_to(message, f"■ Stop-all complete\nStopped: {stopped}\nFailed: {failed}")
+
+    bot._aadi_host_check_membership = member_of_required_channels
+    bot._aadi_host_join_keyboard = join_keyboard
+
+    # Expose shared policy checks to the main upload handler.
+    bot._aadi_host_is_admin = is_admin
+    bot._aadi_host_is_locked = locked
+    bot._aadi_host_user_limit = user_limit
