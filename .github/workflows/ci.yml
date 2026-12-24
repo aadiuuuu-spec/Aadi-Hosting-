@@ -22,6 +22,8 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Bytecode compile entry points
         run: python -m py_compile bot.py admin_features.py
+      - name: Build Docker image
+        run: docker build -t aadi-host-ci .
       - name: Verify expected feature modules
         run: |
           python - <<'PY'
