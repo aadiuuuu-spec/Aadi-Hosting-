@@ -788,6 +788,16 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not project:
             bot.reply_to(message, "Project not found or permission denied.")
             return
+        if not packages:
+            project_path = Path(project["path"]).resolve()
+            upload_root = Path(upload_dir).resolve()
+            project_root = project_path.parent
+            while project_root.parent != upload_root and upload_root in project_root.parents:
+                project_root = project_root.parent
+            from dependency_manager import has_dependency_manifest
+            if not has_dependency_manifest(project_root, project["language"]):
+                bot.reply_to(message, "No dependency manifest found. Specify one or more package names to install.")
+                return
         from dependency_manager import validate_packages
         try:
             packages = validate_packages(project["language"], packages)
