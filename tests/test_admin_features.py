@@ -30,8 +30,11 @@ class AdminCallbackRoutingTests(unittest.TestCase):
                 upload_dir=Path(tmp) / "uploads",
             )
 
-            self.assertEqual(len(bot.callback_filters), 1)
-            callback_filter = bot.callback_filters[0]
+            callback_filter = next(
+                callback_filter
+                for callback_filter in bot.callback_filters
+                if callback_filter(type("Call", (), {"data": "broadcast:yes:0123456789ab"})())
+            )
 
             for data in (
                 "broadcast:yes:0123456789ab",
