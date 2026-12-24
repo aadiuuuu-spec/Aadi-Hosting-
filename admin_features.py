@@ -1,6 +1,7 @@
 import html
 import json
 import os
+import re
 import sqlite3
 import shutil
 import subprocess
@@ -10,6 +11,22 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from telebot import types
+
+
+def parse_decision_callback(data, expected_action):
+    """Validate owner decision callback payloads before touching stored requests."""
+    if not isinstance(data, str):
+        return None
+    parts = data.split(":", 2)
+    if (
+        len(parts) != 3
+        or parts[0] != expected_action
+        or parts[1] not in {"yes", "no"}
+        or not re.fullmatch(r"[a-f0-9]{12}", parts[2])
+    ):
+        return None
+    return parts[1], parts[2]
+
 
 def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard, upload_dir):
     @contextmanager
@@ -187,7 +204,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
             return
         if call.data.startswith("broadcast:"):
-            _, decision, request_id = call.data.split(":", 2)
+            parsed = parse_decision_callback(call.data, "broadcast")
+            if parsed is None:
+                bot.answer_callback_query(call.id, "Invalid broadcast action.", show_alert=True)
+                return
+            decision, request_id = parsed
             if decision not in {"yes", "no"}:
                 bot.answer_callback_query(call.id, "Invalid broadcast action.", show_alert=True)
                 return
@@ -220,7 +241,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.send_message(call.message.chat.id, f"📢 Broadcast complete. Sent: {sent}; failed: {failed}.")
             return
         if call.data.startswith("depapproval:"):
-            _, decision, request_id = call.data.split(":", 2)
+            parsed = parse_decision_callback(call.data, "depapproval")
+            if parsed is None:
+                bot.answer_callback_query(call.id, "Invalid dependency decision.", show_alert=True)
+                return
+            decision, request_id = parsed
             with connect() as conn:
                 request = conn.execute("SELECT * FROM dependency_requests WHERE id=? AND status='pending'", (request_id,)).fetchone()
                 if not request:
@@ -288,7 +313,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
             return
         if call.data.startswith("approval:"):
-            _, decision, request_id = call.data.split(":", 2)
+            parsed = parse_decision_callback(call.data, "approval")
+            if parsed is None:
+                bot.answer_callback_query(call.id, "Invalid upload decision.", show_alert=True)
+                return
+            decision, request_id = parsed
             with connect() as conn:
                 row = conn.execute("SELECT * FROM pending_uploads WHERE id=?", (request_id,)).fetchone()
                 if not row:
@@ -555,6 +584,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         from datetime import datetime, timezone
         try:
             expiry = datetime.fromisoformat(row["expires_at"])
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
             active = expiry > datetime.now(timezone.utc)
         except ValueError:
             active = False
