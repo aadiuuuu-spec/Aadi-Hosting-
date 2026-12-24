@@ -22,6 +22,17 @@ class ProjectQuotaTests(unittest.TestCase):
             capture_output=True, text=True, timeout=20, check=False,
         )
 
+    def test_quota_failure_fails_closed_and_preserves_existing_data(self):
+        path = host_bot.PROJECT_DATA_DIR / "abcdef123456"
+        path.mkdir(parents=True, exist_ok=True)
+        marker = path / "keep.db"
+        marker.write_text("preserve", encoding="utf-8")
+        failed = type("Result", (), {"returncode": 1, "stderr": "quota unavailable", "stdout": ""})()
+        with patch.object(host_bot.subprocess, "run", return_value=failed):
+            with self.assertRaisesRegex(RuntimeError, "Could not enforce"):
+                host_bot.project_data_dir("abcdef123456")
+        self.assertEqual(marker.read_text(encoding="utf-8"), "preserve")
+
     def test_invalid_project_id_never_calls_quota_helper(self):
         with patch.object(host_bot.subprocess, "run") as run:
             with self.assertRaises(ValueError):
