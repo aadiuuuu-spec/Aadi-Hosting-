@@ -774,14 +774,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
 
 
-    @bot.message_handler(commands=["manualinstall", "install"])
-    def manual_install_request(message):
-        parts = (message.text or "").split()
-        if len(parts) < 2:
-            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\nUse /files to find your project ID. Leave packages blank to install from requirements.txt, pyproject.toml, or package.json.")
-            return
-        project_id = parts[1].strip()
-        packages = parts[2:]
+    def submit_dependency_request(message, project_id, packages):
         if len(packages) > 20:
             bot.reply_to(message, "Maximum 20 packages per request.")
             return
@@ -793,7 +786,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             if not project and is_admin(message.from_user.id):
                 project = conn.execute("SELECT * FROM files WHERE id=?", (project_id,)).fetchone()
         if not project:
-            bot.reply_to(message, "Project not found. Use /files and copy the ID shown under your project.")
+            bot.reply_to(message, "Project not found or permission denied.")
             return
         from dependency_manager import validate_packages
         try:
@@ -822,10 +815,64 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         package_text = ", ".join(packages) if packages else "Read project dependency manifest"
         bot.send_message(
             admin_id,
-            f"📦 <b>Dependency installation approval</b>\nProject: <code>{html.escape(project['filename'])}</code> (<code>{project_id}</code>)\nUser: <code>{project['user_id']}</code>\nPackages: <code>{html.escape(package_text)}</code>\nRequest: <code>{request_id}</code>\n\nBuild runs in a disposable restricted container with no bot credentials or Docker socket.",
+            f"📦 <b>Dependency installation approval</b>\n"
+            f"Project: <code>{html.escape(project['project_name'] or project['filename'])}</code> (<code>{project_id}</code>)\n"
+            f"User: <code>{project['user_id']}</code>\nPackages: <code>{html.escape(package_text)}</code>\n"
+            f"Request: <code>{request_id}</code>\n\n"
+            "Build runs in a disposable restricted container with no bot credentials or Docker socket.",
             reply_markup=keyboard,
         )
         bot.reply_to(message, "🕓 Dependency request sent to the owner for approval.")
+
+    def manual_install_from_menu(message, project_id):
+        raw = (message.text or "").strip()
+        if raw.lower() == "/cancel":
+            bot.reply_to(message, "Installation request cancelled.")
+            return
+        submit_dependency_request(message, project_id, raw.split())
+
+    @bot.message_handler(commands=["manualinstall", "install"])
+    def manual_install_request(message):
+        parts = (message.text or "").split()
+        if len(parts) < 2:
+            bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\nUse /files to select a project. Leave packages blank to use its requirements.txt, pyproject.toml, or package.json.")
+            return
+        submit_dependency_request(message, parts[1].strip(), parts[2:])
+
+    @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() == "📦 Manual Install")
+    def manual_install_menu(message):
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT id,project_name,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC",
+                (message.from_user.id,),
+            ).fetchall()
+        if not rows:
+            bot.reply_to(message, "Upload and get approval for a project before installing dependencies.")
+            return
+        keyboard = types.InlineKeyboardMarkup(row_width=1)
+        for row in rows:
+            label = row["project_name"] or row["filename"]
+            keyboard.add(types.InlineKeyboardButton(
+                f"{label} · {row['language']}",
+                callback_data=f"manualproject:{row['id']}",
+            ))
+        bot.send_message(message.chat.id, "Choose the project to install dependencies for:", reply_markup=keyboard)
+
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data.startswith("manualproject:"))
+    def manual_project_selected(call):
+        project_id = call.data.split(":", 1)[1]
+        with connect() as conn:
+            project = conn.execute("SELECT * FROM files WHERE id=?", (project_id,)).fetchone()
+        if not project or (project["user_id"] != call.from_user.id and not is_admin(call.from_user.id)):
+            bot.answer_callback_query(call.id, "Project not found or permission denied.", show_alert=True)
+            return
+        bot.answer_callback_query(call.id)
+        prompt = bot.send_message(
+            call.message.chat.id,
+            f"📦 Send package names for <b>{html.escape(project['project_name'] or project['filename'])}</b>, separated by spaces.\n"
+            "Leave the message empty to use the project's dependency manifest, or send /cancel.",
+        )
+        bot.register_next_step_handler(prompt, lambda m: manual_install_from_menu(m, project_id))
 
     @bot.message_handler(commands=["addsubscription"])
     def add_subscription(message):
