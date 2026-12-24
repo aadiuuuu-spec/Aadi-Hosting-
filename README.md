@@ -50,7 +50,9 @@ Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or
 ### Run continuously with systemd
 
 1. Copy the repository to `/opt/aadi-hosting`.
-2. Create a dedicated Linux service account and grant it Docker access. **Membership in the Docker group is effectively root-level access.** Use a dedicated VPS and do not grant this account access to unrelated sensitive files.\n3. Enable filesystem project quotas on the filesystem containing `/opt/aadi-hosting/data` (XFS: mount with `prjquota`; ext4: enable the `project` feature and mount with `prjquota`). The quota helper supports only XFS and ext4 with project quotas enabled. For ext4, enable the `project` and `quota` filesystem features with `tune2fs -O project,quota /dev/DEVICE` during a maintenance window, then add `prjquota` to the filesystem's mount options. For XFS, add `prjquota` to the mount options.\n4. Install the narrowly scoped root helper: `sudo deploy/install-project-quota.sh /opt/aadi-hosting/data aadi-hosting`. It configures a 128 MiB and 20,000-inode hard limit per project and grants only the helper command through sudoers.
+2. Create a dedicated Linux service account and grant it Docker access. **Membership in the Docker group is effectively root-level access.** Use a dedicated VPS and do not grant this account access to unrelated sensitive files.
+3. Enable filesystem project quotas on the filesystem containing `/opt/aadi-hosting/data` (XFS: mount with `prjquota`; ext4: enable the `project` feature and mount with `prjquota`). The quota helper supports only XFS and ext4 with project quotas enabled. For ext4, enable the `project` and `quota` filesystem features with `tune2fs -O project,quota /dev/DEVICE` during a maintenance window, then add `prjquota` to the filesystem's mount options. For XFS, add `prjquota` to the mount options.
+4. Install the narrowly scoped root helper: `sudo deploy/install-project-quota.sh /opt/aadi-hosting/data aadi-hosting`. It configures a 128 MiB and 20,000-inode hard limit per project and grants only the helper command through sudoers.
 5. Copy `deploy/aadi-hosting.service` to `/etc/systemd/system/aadi-hosting.service`.
 6. Create `/etc/aadi-hosting.env` with `BOT_TOKEN`, `ADMIN_ID`, and `DATA_DIR=/opt/aadi-hosting/data`. Set permissions to `600` and ownership to the service account.
 7. Create the data directory and give it to the service account.
@@ -114,7 +116,8 @@ When the owner approves an upload, the bot automatically detects `requirements.t
 - Builds have a 10-minute timeout, 512 MB memory limit, 1 CPU, 128 process limit, and 200 MB installed-dependency cap.
 - Project source is mounted read-only; only a fresh staging dependency directory is writable. Runtime data is written separately under `/data`, capped at 128 MiB and 20,000 inodes per project by filesystem project quotas.
 - Build containers are disposable, run as non-root, drop capabilities, and receive no bot token, application secrets, or Docker socket.
-- On success, the staged dependencies are attached read-only to the project's runtime container. Restart the project to load them.\n- Each runtime gets a project-specific persistent `/data` mount for SQLite databases, sessions, downloads, and other writable application data. Source remains read-only.
+- On success, the staged dependencies are attached read-only to the project's runtime container. Restart the project to load them.
+- Each runtime gets a project-specific persistent `/data` mount for SQLite databases, sessions, downloads, and other writable application data. Source remains read-only.
 
 Package build scripts execute third-party code. The builder has outbound access to package registries, so deploy it on a dedicated worker and enforce host-level egress filtering before accepting public users. These controls reduce exposure but do not make arbitrary package builds risk-free.
 
