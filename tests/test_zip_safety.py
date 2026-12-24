@@ -24,7 +24,8 @@ class ZipProjectValidationTests(unittest.TestCase):
 
     def test_project_data_directory_is_persistent_and_private(self):
         project_id = "abcdef123456"
-        with patch.object(host_bot.subprocess, "run") as run:
+        success = type("Result", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+        with patch.object(host_bot.subprocess, "run", return_value=success) as run:
             first = host_bot.project_data_dir(project_id)
             second = host_bot.project_data_dir(project_id)
         self.assertEqual(run.call_count, 2)
