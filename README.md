@@ -11,11 +11,13 @@ A Telegram-based Python and JavaScript script manager.
 - Upload individual `.py` / `.js` files or bounded ZIP projects (20 MB upload maximum; 10 MB extracted)
 - Per-user file ownership checks and a three-file limit
 - Start, stop, restart, view recent logs, and delete
+- ZIP project support with bounded extraction and nested entry points
+- Owner-approved Python and Node.js dependency builds
 - CPU, memory, process-count, read-only filesystem, and no-network restrictions for each script
 - SQLite metadata storage
 - Bot token and admin ID supplied through environment variables
 
-ZIP uploads, dependency installation, billing, subscriptions, broadcasts, and web dashboards are not included in this first version.
+Billing and web dashboards are not included in this version. Subscription and owner-management commands are available in Telegram.
 
 ## Requirements
 
@@ -61,16 +63,17 @@ The account running the bot must have permission to access the Docker daemon. **
 
 ## Runtime security notes
 
-Uploaded programs are untrusted. The MVP runs them in separate Docker containers with networking disabled, resource limits, a read-only root filesystem, a non-root UID, dropped Linux capabilities, and no-new-privileges. The bot controller itself is trusted and must be protected.
+Uploaded programs and package build scripts are untrusted. Runtime containers use resource limits, a read-only root filesystem, a non-root UID, dropped Linux capabilities, and no-new-privileges. Their network is configurable with `HOSTING_NETWORK` (default `bridge`) so hosted bots can call Telegram and external APIs. The bot controller itself is trusted and must be protected.
 
-This is a baseline, not a perfect sandbox. For public multi-user hosting, use a separate worker host/VM, stronger isolation (for example, microVMs), disk quotas, audit logs, rate limits, and operational monitoring. Do not expose Docker socket access to uploaded workloads.
+This is a baseline, not a perfect sandbox. For public multi-user hosting, run the controller and build worker on a dedicated worker host/VM, use stronger isolation (for example, microVMs), disk quotas, audit logs, rate limits, and operational monitoring. Apply host firewall egress rules to block loopback, private/LAN, link-local, and cloud-metadata destinations while allowing only required public services. Docker bridge networking alone is not an egress security policy. Do not expose Docker socket access, bot tokens, or controller files to uploaded workloads.
 
 ## Current limitations
 
-- Only standalone Python and JavaScript files are accepted.
+- Python and JavaScript entry points are supported; ZIP projects can include local modules and assets.
 - No third-party package installation is provided.
 - No persistent writable user storage is mounted into workloads.
-- Container images must be available to Docker on first launch.
+- Build and runtime images are downloaded on first use.
+- Dependency builds require outbound network access to package registries.
 - This MVP is not production-ready for untrusted public traffic.
 
 
@@ -97,10 +100,25 @@ Owner-only commands:
 - `/lockbot`, `/unlockbot` — pause/resume new uploads
 - `/channeladd @channel [invite_link]`, `/channelremove CHANNEL`, `/channels` — force-join configuration
 - `/runallcode`, `/stopall` — owner-only bulk container controls
+- `/manualinstall PROJECT_ID [package1 package2 ...]` (alias: `/install`) — request owner-approved dependencies from `requirements.txt`, `pyproject.toml`, or `package.json`, or specify up to 20 packages
 - Reply to a message with `/broadcast` — copy it to known users
 
 The default quota is three projects; an active owner-granted subscription allows five unless a custom quota is set. The owner account is exempt from the upload quota.
 
-## Deliberately not enabled yet
+## Dependency installation workflow
 
-The uploaded archive also contains ZIP uploads, automatic dependency installation, and host-process execution. Those are **not copied** into this build: its original implementation runs user code on the bot host and installs packages into host-managed environments, which is not an acceptable public-hosting isolation boundary. ZIP uploads are enabled with path-traversal, symlink, file-count, per-file-size, total-unpacked-size, and compression-ratio checks. Each extracted project is mounted read-only into its own restricted Docker container. Dependency installation and `/manualinstall` remain disabled until a controlled image-build worker is added. The archive's broad host-process launch and unrestricted package installation are intentionally not reproduced. The current runner remains Docker-based, with network disabled and resource limits. Do not treat regex scanning or approval as a sandbox.
+Users run `/files` to copy a project ID, then request dependencies with `/manualinstall PROJECT_ID` to read the project's manifest, or `/manualinstall PROJECT_ID requests flask` to request named packages. The owner receives Approve/Reject buttons. Installation is not started until the owner approves.
+
+- Python: `requirements.txt` or `pyproject.toml`, plus explicitly requested package specs.
+- Node.js: `package.json` and optional `package-lock.json`, plus explicitly requested packages.
+- At most 20 manually named packages per request.
+- Builds have a 10-minute timeout, 512 MB memory limit, 1 CPU, 128 process limit, and 200 MB installed-dependency cap.
+- Project source is mounted read-only; only a fresh staging dependency directory is writable.
+- Build containers are disposable, run as non-root, drop capabilities, and receive no bot token, application secrets, or Docker socket.
+- On success, the staged dependencies are attached read-only to the project's runtime container. Restart the project to load them.
+
+Package build scripts execute third-party code. The builder has outbound access to package registries, so deploy it on a dedicated worker and enforce host-level egress filtering before accepting public users. These controls reduce exposure but do not make arbitrary package builds risk-free.
+
+## Deliberate security boundary
+
+The uploaded archive's broad host-process execution and unrestricted host package installation are not used. User programs and dependency builds run only inside restricted Docker containers. Approval is an administrative gate, not a sandbox. This project is still an MVP and needs a dedicated worker, egress firewalling, disk quotas, and stronger isolation before being exposed as a public multi-tenant hosting service.
