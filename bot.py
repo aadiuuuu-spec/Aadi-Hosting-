@@ -272,7 +272,7 @@ register_admin_features(bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboar
 
 
 
-@bot.message_handler(commands=["start", "help"])
+@bot.message_handler(commands=["start"])
 def start(message):
     """Show a polished welcome screen inspired by the uploaded host bot UI.
 
@@ -319,6 +319,38 @@ def start(message):
     )
 
 
+
+@bot.message_handler(commands=["help"])
+def help_command(message):
+    text = (
+        "📖 <b>Aadi X Host — Help & Guide</b>\n"
+        "────────────────────\n"
+        "📤 <code>/uploadfile</code> — Upload a .py, .js or .zip project\n"
+        "📂 <code>/files</code> — View and manage your projects\n"
+        "📦 <code>/manualinstall PROJECT_ID [packages]</code> — Request project dependencies\n"
+        "✏️ <code>/renameproject PROJECT_ID NEW_NAME</code> — Rename a project\n"
+        "👤 <code>/myinfo</code> — Account and usage details\n"
+        "🏓 <code>/ping</code> — Check bot availability\n"
+        "⚡ <code>/botspeed</code> — Measure Telegram response time\n"
+        "📊 <code>/statistics</code> — Hosting statistics\n"
+        "📢 <code>/updateschannel</code> — Updates channel\n"
+        "📞 <code>/contactowner</code> — Contact the owner\n\n"
+        "📁 <b>Supported formats</b>\n"
+        "🐍 .py · 🟨 .js · 📦 .zip\n"
+        "Every project upload requires owner review. ZIP projects let you select the main entry point."
+    )
+    if message.from_user.id == ADMIN_ID:
+        text += (
+            "\n\n👑 <b>Owner commands</b>\n"
+            "<code>/adminpanel</code> · <code>/pending</code> · <code>/usermanagement</code>\n"
+            "<code>/setlimit</code> · <code>/resetlimit</code> · <code>/ban</code> · <code>/unban</code>\n"
+            "<code>/addsubscription</code> · <code>/removesubscription</code> · <code>/checksubscription</code>\n"
+            "<code>/lockbot</code> · <code>/unlockbot</code> · <code>/runallcode</code> · <code>/stopall</code>\n"
+            "<code>/channeladd</code> · <code>/channelremove</code> · <code>/channels</code> · <code>/broadcast</code>"
+        )
+    bot.reply_to(message, text)
+
+
 @bot.message_handler(commands=["files", "checkfiles"])
 def list_files(message):
     user_id = message.from_user.id
@@ -358,7 +390,7 @@ def main_menu_action(message):
     elif action == "📂 Check Files":
         list_files(message)
     else:
-        start(message)
+        help_command(message)
 
 
 @bot.message_handler(content_types=["document"])
