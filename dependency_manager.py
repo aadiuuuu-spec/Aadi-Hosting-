@@ -13,6 +13,8 @@ NPM_SPEC = re.compile(r"^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+(?:@[A-Za-z0-9.*+_
 
 
 def validate_packages(language, packages):
+    if language not in {"python", "javascript"}:
+        raise ValueError("Unsupported project language.")
     if len(packages) > MAX_MANUAL_PACKAGES:
         raise ValueError(f"Choose no more than {MAX_MANUAL_PACKAGES} packages per request.")
     pattern = PACKAGE_SPEC if language == "python" else NPM_SPEC
