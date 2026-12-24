@@ -2,6 +2,7 @@ import io
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -23,7 +24,7 @@ class ZipProjectValidationTests(unittest.TestCase):
 
     def test_project_data_directory_is_persistent_and_private(self):
         project_id = "abcdef123456"
-        with unittest.mock.patch.object(host_bot.subprocess, "run") as run:
+        with patch.object(host_bot.subprocess, "run") as run:
             first = host_bot.project_data_dir(project_id)
             second = host_bot.project_data_dir(project_id)
         self.assertEqual(run.call_count, 2)
