@@ -37,7 +37,7 @@ class ZipProjectValidationTests(unittest.TestCase):
                 self.make_zip([("../escape.py", "print('bad')"), ("main.py", "print('ok')")]),
                 "testtraversal1",
             )
-        self.assertFalse((Path(host_bot.UPLOAD_DIR).parent / "escape.py").exists())
+        self.assertFalse((Path(host_bot.UPLOAD_DIR) / "escape.py").exists())
 
     def test_rejects_ambiguous_entry_points(self):
         with self.assertRaises(ValueError):
@@ -45,6 +45,25 @@ class ZipProjectValidationTests(unittest.TestCase):
                 self.make_zip([("first.py", "pass"), ("second.py", "pass")]),
                 "testambiguous1",
             )
+
+
+    def test_rejects_symlink_entries(self):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            link = zipfile.ZipInfo("link.py")
+            link.create_system = 3
+            link.external_attr = (0o120777 << 16)
+            archive.writestr(link, "target.py")
+            archive.writestr("main.py", "pass")
+        with self.assertRaises(ValueError):
+            host_bot.extract_zip_project(stream.getvalue(), "testsymlink01")
+
+    def test_rejects_high_compression_ratio(self):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("main.py", "A" * 500_000)
+        with self.assertRaises(ValueError):
+            host_bot.extract_zip_project(stream.getvalue(), "testratio001")
 
     def test_rejects_too_many_files(self):
         files = [(f"file{i}.txt", "x") for i in range(host_bot.MAX_PROJECT_FILES + 1)]
