@@ -255,6 +255,114 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not is_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
             return
+        if call.data == "users:noop":
+            bot.answer_callback_query(call.id)
+            return
+        if call.data.startswith("users:page:"):
+            try:
+                page = int(call.data.split(":")[2])
+                bot.answer_callback_query(call.id)
+                show_users_page(call.message.chat.id, call.message.message_id, page)
+            except (ValueError, IndexError):
+                bot.answer_callback_query(call.id, "Invalid page.", show_alert=True)
+            return
+        if call.data.startswith("userpanel:"):
+            try:
+                uid = int(call.data.split(":", 1)[1])
+            except ValueError:
+                bot.answer_callback_query(call.id, "Invalid user.", show_alert=True)
+                return
+            with connect() as conn:
+                user = conn.execute("SELECT banned,file_limit FROM user_controls WHERE user_id=?", (uid,)).fetchone()
+                projects = conn.execute("SELECT id,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+                pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+            if not user:
+                bot.answer_callback_query(call.id, "User not found.", show_alert=True)
+                return
+            keyboard = types.InlineKeyboardMarkup(row_width=2)
+            keyboard.row(types.InlineKeyboardButton("📁 Projects", callback_data=f"userprojects:{uid}"),
+                         types.InlineKeyboardButton("💬 Message", callback_data=f"user:message:{uid}"))
+            keyboard.row(types.InlineKeyboardButton("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
+                         types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
+                                                    callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
+            keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
+            limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
+            bot.answer_callback_query(call.id)
+            bot.edit_message_text(
+                f"👤 <b>User profile</b>\nID: <code>{uid}</code>\n"
+                f"Status: {'Banned' if user['banned'] else 'Active'}\n"
+                f"Projects: <b>{len(projects)}/{limit}</b>\nPending uploads: <b>{pending}</b>",
+                call.message.chat.id, call.message.message_id, reply_markup=keyboard,
+            )
+            return
+        if call.data.startswith("userprojects:"):
+            try:
+                uid = int(call.data.split(":", 1)[1])
+            except ValueError:
+                bot.answer_callback_query(call.id, "Invalid user.", show_alert=True)
+                return
+            with connect() as conn:
+                rows = conn.execute("SELECT id,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+            bot.answer_callback_query(call.id)
+            if not rows:
+                bot.send_message(call.message.chat.id, f"No approved projects for <code>{uid}</code>.")
+            else:
+                for row in rows:
+                    bot.send_message(
+                        call.message.chat.id,
+                        f"📁 <b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\n"
+                        f"Owner: <code>{uid}</code> · ID: <code>{row['id']}</code>",
+                        reply_markup=file_keyboard(row["id"]),
+                    )
+            return
+        if call.data.startswith("user:"):
+            parts = call.data.split(":")
+            if len(parts) != 3 or not parts[2].isdigit():
+                bot.answer_callback_query(call.id, "Invalid user action.", show_alert=True)
+                return
+            action, uid = parts[1], int(parts[2])
+            if action in {"ban", "unban"}:
+                with connect() as conn:
+                    conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES(?)", (uid,))
+                    conn.execute("UPDATE user_controls SET banned=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",
+                                 (1 if action == "ban" else 0, uid))
+                    projects = conn.execute("SELECT id FROM files WHERE user_id=?", (uid,)).fetchall()
+                if action == "ban":
+                    for project in projects:
+                        subprocess.run(["docker", "rm", "-f", f"aadi-host-{project['id']}"],
+                                       capture_output=True, text=True, timeout=20, check=False)
+                audit(call.from_user.id, f"user_{action}", uid)
+                bot.answer_callback_query(call.id, "User banned and project containers stopped." if action == "ban" else "User unbanned.")
+                with connect() as conn:
+                    user = conn.execute("SELECT banned,file_limit FROM user_controls WHERE user_id=?", (uid,)).fetchone()
+                    projects_count = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
+                    pending_count = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+                keyboard = types.InlineKeyboardMarkup(row_width=2)
+                keyboard.row(types.InlineKeyboardButton("📁 Projects", callback_data=f"userprojects:{uid}"),
+                             types.InlineKeyboardButton("💬 Message", callback_data=f"user:message:{uid}"))
+                keyboard.row(types.InlineKeyboardButton("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
+                             types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
+                                                        callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
+                keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
+                limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
+                bot.edit_message_text(
+                    f"👤 <b>User profile</b>\nID: <code>{uid}</code>\nStatus: {'Banned' if user['banned'] else 'Active'}\n"
+                    f"Projects: <b>{projects_count}/{limit}</b>\nPending uploads: <b>{pending_count}</b>",
+                    call.message.chat.id, call.message.message_id, reply_markup=keyboard,
+                )
+                return
+            if action == "message":
+                bot.answer_callback_query(call.id)
+                prompt = bot.send_message(call.message.chat.id, f"Send a message to <code>{uid}</code> or /cancel.")
+                bot.register_next_step_handler(prompt, lambda m: send_admin_user_message(m, uid))
+                return
+            if action == "setlimit":
+                bot.answer_callback_query(call.id)
+                prompt = bot.send_message(call.message.chat.id, f"Enter the new project limit for <code>{uid}</code> or /cancel.")
+                bot.register_next_step_handler(prompt, lambda m: set_admin_user_limit(m, uid))
+                return
+            bot.answer_callback_query(call.id, "Unknown user action.", show_alert=True)
+            return
         if call.data.startswith("broadcast:"):
             parsed = parse_decision_callback(call.data, "broadcast")
             if parsed is None:
@@ -846,19 +954,84 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         else:
             bot.answer_callback_query(call.id, "Join every required channel first.", show_alert=True)
 
+    def show_users_page(chat_id, message_id=None, page=0):
+        page_size = 15
+        with connect() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
+            rows = conn.execute(
+                "SELECT user_id,banned,file_limit FROM user_controls ORDER BY updated_at DESC,user_id DESC LIMIT ? OFFSET ?",
+                (page_size, page * page_size),
+            ).fetchall()
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = max(0, min(page, total_pages - 1))
+        keyboard = types.InlineKeyboardMarkup(row_width=1)
+        for row in rows:
+            uid = row["user_id"]
+            with connect() as conn:
+                projects = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
+                pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
+            status = "🚫" if row["banned"] else "🟢"
+            limit = row["file_limit"] if row["file_limit"] is not None else user_limit(uid)
+            keyboard.add(types.InlineKeyboardButton(
+                f"{status} {uid} · 📁 {projects}/{limit} · ⏳ {pending}",
+                callback_data=f"userpanel:{uid}",
+            ))
+        nav = []
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("‹", callback_data=f"users:page:{page-1}"))
+        nav.append(types.InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="users:noop"))
+        if page + 1 < total_pages:
+            nav.append(types.InlineKeyboardButton("›", callback_data=f"users:page:{page+1}"))
+        keyboard.row(*nav)
+        text = (
+            "👥 <b>User management</b>\n"
+            f"Registered: <b>{total}</b> · Page <b>{page+1}/{total_pages}</b>\n"
+            "Select a user to view projects, update limits, send a message or change access."
+        )
+        if message_id is None:
+            bot.send_message(chat_id, text, reply_markup=keyboard)
+        else:
+            bot.edit_message_text(text, chat_id, message_id, reply_markup=keyboard)
+
     @bot.message_handler(commands=["usermanagement"])
     def user_management(message):
         if not owner_only(message):
             return
-        with connect() as conn:
-            rows = conn.execute("SELECT user_id,banned,file_limit FROM user_controls ORDER BY updated_at DESC LIMIT 30").fetchall()
-        if not rows:
-            bot.reply_to(message, "No registered users yet.")
+        show_users_page(message.chat.id)
+
+    def send_admin_user_message(message, uid):
+        if message.from_user.id != admin_id:
+            bot.reply_to(message, "Owner only.")
             return
-        lines = ["👥 <b>Recent registered users</b>"]
-        for row in rows:
-            lines.append(f"• <code>{row['user_id']}</code> · {'🚫 banned' if row['banned'] else 'active'} · limit {row['file_limit'] if row['file_limit'] is not None else user_limit(row['user_id'])}")
-        bot.reply_to(message, "\n".join(lines))
+        if (message.text or "").strip().lower() == "/cancel":
+            bot.reply_to(message, "Cancelled.")
+            return
+        try:
+            if message.content_type == "text":
+                bot.send_message(uid, message.text)
+            else:
+                bot.copy_message(uid, message.chat.id, message.message_id)
+            bot.reply_to(message, "Message delivered.")
+        except Exception as exc:
+            bot.reply_to(message, f"Could not deliver message: <code>{html.escape(str(exc)[:200])}</code>")
+
+    def set_admin_user_limit(message, uid):
+        if message.from_user.id != admin_id:
+            bot.reply_to(message, "Owner only.")
+            return
+        raw = (message.text or "").strip()
+        if raw.lower() == "/cancel":
+            bot.reply_to(message, "Cancelled.")
+            return
+        if not raw.isdigit() or not 1 <= int(raw) <= 100:
+            prompt = bot.reply_to(message, "Enter a number from 1 to 100, or /cancel.")
+            bot.register_next_step_handler(prompt, lambda m: set_admin_user_limit(m, uid))
+            return
+        with connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES(?)", (uid,))
+            conn.execute("UPDATE user_controls SET file_limit=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?", (int(raw), uid))
+        audit(message.from_user.id, "set_user_limit", f"{uid}:{raw}")
+        bot.reply_to(message, f"Project limit for <code>{uid}</code> set to <b>{raw}</b>.")
 
     @bot.message_handler(commands=["runallcode"])
     def run_all_projects(message):
