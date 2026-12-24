@@ -12,9 +12,9 @@ from telebot import types
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
-CHANNEL_URL = "https://t.me/+6yKk-KDlo1Y1ZTg5"
+CHANNEL_URL = "https://t.me/Aadixbots"
 SUPPORT_URL = "https://t.me/Aadixbots"
-OWNER_USERNAME = "@II_YUTA_II"
+OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "hosting.db"
@@ -111,10 +111,10 @@ def start(message):
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("📢 Updates Channel", url=CHANNEL_URL))
     kb.add(types.InlineKeyboardButton("💬 Support Group", url=SUPPORT_URL))
-    kb.add(types.InlineKeyboardButton("👨‍💻 Owner", url="https://t.me/II_YUTA_II"))
+    kb.add(types.InlineKeyboardButton("👨‍💻 Owner", url="https://t.me/Chocopie_paglu"))
     bot.reply_to(
         message,
-        " <b>Aadi Hosting</b>\n\n"
+        " <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n\n"
         "Upload one <code>.py</code> or <code>.js</code> file to host it.\n"
         "<code>/files</code> — manage your files\n"
         "<code>/help</code> — show this message\n\n"
