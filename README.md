@@ -13,7 +13,7 @@ A Telegram-based Python and JavaScript script manager.
 - Start, stop, restart, view recent logs, and delete
 - ZIP project support with bounded extraction and nested entry points
 - Owner-approved Python and Node.js dependency builds
-- CPU, memory, process-count, and read-only filesystem restrictions for each script; network mode is operator-configurable
+- CPU, memory, process-count, read-only source, and isolated persistent `/data` storage for each script; network mode is operator-configurable
 - SQLite metadata storage
 - Bot token and admin ID supplied through environment variables
 
@@ -70,7 +70,7 @@ This is a baseline, not a perfect sandbox. For public multi-user hosting, run th
 ## Current limitations
 
 - Python and JavaScript entry points are supported; ZIP projects can include local modules and assets.
-- No persistent writable user storage is mounted into workloads.
+- Each project has a persistent writable `/data` directory, separate from read-only source and dependencies. Configure a filesystem-level quota on `DATA_DIR/project_data` before public multi-user use; the app does not currently enforce a hard per-project disk quota.
 - Build and runtime images are downloaded on first use.
 - Dependency builds require outbound network access to package registries.
 - This MVP is not production-ready for untrusted public traffic.
@@ -106,15 +106,15 @@ The default quota is three projects; an active owner-granted subscription allows
 
 ## Dependency installation workflow
 
-Users run `/files` to copy a project ID, then request dependencies with `/manualinstall PROJECT_ID` to read the project's manifest, or `/manualinstall PROJECT_ID requests flask` to request named packages. The owner receives Approve/Reject buttons. Installation is not started until the owner approves.
+When the owner approves an upload, the bot automatically detects `requirements.txt` / `pyproject.toml` for Python or `package.json` for Node.js and installs declared dependencies. No `/manualinstall` command is needed for those manifests. If no manifest exists, users can still run `/manualinstall PROJECT_ID package1 package2` to request packages; the owner must approve that request.
 
 - Python: `requirements.txt` or `pyproject.toml`, plus explicitly requested package specs.
 - Node.js: `package.json` and optional `package-lock.json`, plus explicitly requested packages.
 - At most 20 manually named packages per request.
 - Builds have a 10-minute timeout, 512 MB memory limit, 1 CPU, 128 process limit, and 200 MB installed-dependency cap.
-- Project source is mounted read-only; only a fresh staging dependency directory is writable.
+- Project source is mounted read-only; only a fresh staging dependency directory is writable. Runtime data is written separately under `/data`.
 - Build containers are disposable, run as non-root, drop capabilities, and receive no bot token, application secrets, or Docker socket.
-- On success, the staged dependencies are attached read-only to the project's runtime container. Restart the project to load them.
+- On success, the staged dependencies are attached read-only to the project's runtime container. Restart the project to load them.\n- Each runtime gets a project-specific persistent `/data` mount for SQLite databases, sessions, downloads, and other writable application data. Source remains read-only.
 
 Package build scripts execute third-party code. The builder has outbound access to package registries, so deploy it on a dedicated worker and enforce host-level egress filtering before accepting public users. These controls reduce exposure but do not make arbitrary package builds risk-free.
 
