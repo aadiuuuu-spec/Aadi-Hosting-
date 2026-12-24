@@ -23,8 +23,10 @@ class ZipProjectValidationTests(unittest.TestCase):
 
     def test_project_data_directory_is_persistent_and_private(self):
         project_id = "abcdef123456"
-        first = host_bot.project_data_dir(project_id)
-        second = host_bot.project_data_dir(project_id)
+        with unittest.mock.patch.object(host_bot.subprocess, "run") as run:
+            first = host_bot.project_data_dir(project_id)
+            second = host_bot.project_data_dir(project_id)
+        self.assertEqual(run.call_count, 2)
         self.assertEqual(first, second)
         self.assertEqual(first.parent, host_bot.PROJECT_DATA_DIR)
         self.assertTrue(first.is_dir())
