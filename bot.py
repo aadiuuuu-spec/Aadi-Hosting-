@@ -248,7 +248,7 @@ def upload(message):
         bot.reply_to(message, "Send a .py, .js, or validated .zip project.")
         return
     if doc.file_size is None or doc.file_size > MAX_UPLOAD_BYTES:
-        bot.reply_to(message, "File too large. Maximum upload size is 1.5 MB.")
+        bot.reply_to(message, "File too large. Maximum upload size is 20 MB.")
         return
 
     user_id = message.from_user.id
@@ -299,11 +299,7 @@ def upload(message):
         )
         bot.send_message(
             ADMIN_ID,
-            f"🕓 <b>New hosting approval request</b>
-File: <code>{html.escape(filename)}</code>
-User: <code>{user_id}</code>
-Language: {language}
-Request: <code>{request_id}</code>",
+            f"🕓 <b>New hosting approval request</b>\\nFile: <code>{html.escape(filename)}</code>\\nUser: <code>{user_id}</code>\\nLanguage: {language}\\nRequest: <code>{request_id}</code>",
             reply_markup=review,
         )
         bot.reply_to(message, "🕓 Upload received and sent to the owner for approval. You will be notified after review.")
