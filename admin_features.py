@@ -206,7 +206,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 bot.answer_callback_query(call.id, "Rejected.")
                 bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
                 return
+            bot.answer_callback_query(call.id, "Dependency build started. Results will be sent when ready.")
+            progress = None
             try:
+                progress = bot.send_message(call.message.chat.id, f"⏳ Building dependencies for <code>{html.escape(project['filename'])}</code>…")
                 project_path = Path(project["path"]).resolve()
                 upload_root = Path(upload_dir).resolve()
                 if upload_root not in project_path.parents or not project_path.is_file():
@@ -224,13 +227,18 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     conn.execute("DELETE FROM dependency_requests WHERE id=?", (request_id,))
                 audit(call.from_user.id, "approve_dependency_request", request_id)
                 bot.send_message(request["chat_id"], f"✅ Dependencies ready for <code>{html.escape(project['filename'])}</code>. Restart the project from /files to load them.\n<pre>{html.escape(result[-2200:])}</pre>")
-                bot.answer_callback_query(call.id, "Dependencies installed.")
+                if progress:
+                    bot.edit_message_text("✅ Dependency build completed. Restart the project to load the packages.", call.message.chat.id, progress.message_id)
             except Exception as exc:
                 with connect() as conn:
                     conn.execute("UPDATE dependency_requests SET status='failed' WHERE id=?", (request_id,))
                 audit(call.from_user.id, "dependency_build_failed", request_id)
                 bot.send_message(request["chat_id"], f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>")
-                bot.answer_callback_query(call.id, "Build failed.", show_alert=True)
+                if progress:
+                    try:
+                        bot.edit_message_text(f"⚠️ Dependency build failed:\n<pre>{html.escape(str(exc)[-2200:])}</pre>", call.message.chat.id, progress.message_id)
+                    except Exception:
+                        pass
             bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
             return
         if call.data.startswith("approval:"):
