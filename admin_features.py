@@ -694,6 +694,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=15)
                 mount = (["-v", f"{path}:/app/{path.name}:ro"] if project_root == root
                          else ["-v", f"{project_root}:/app:ro"])
+                project_data = Path(upload_dir).resolve().parent / "project_data" / row["id"]
+                if len(row["id"]) != 12 or any(ch not in "0123456789abcdef" for ch in row["id"]):
+                    raise ValueError("Invalid project identifier.")
+                project_data.mkdir(parents=True, exist_ok=True, mode=0o700)
+                project_data.chmod(0o700)
+                mount += ["-v", f"{project_data}:/data:rw"]
                 dependency_dir = Path(upload_dir).resolve().parent / "dependencies" / row["id"]
                 if dependency_dir.is_dir() and row["language"] == "python":
                     mount += ["-v", f"{dependency_dir}:/deps:ro"]
@@ -701,7 +707,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     mount += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
                 args = ["docker", "run", "-d", "--name", name, "--network", os.getenv("HOSTING_NETWORK", "bridge"),
                         "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
-                        "--pids-limit", "48", "--read-only", "--user", "10001:10001",
+                        "--pids-limit", "48", "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                         "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
                         "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", *mount, image, *command]
