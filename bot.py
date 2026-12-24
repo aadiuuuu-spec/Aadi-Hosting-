@@ -101,8 +101,9 @@ def extract_zip_project(data, request_id):
     project_dir.mkdir(parents=True, exist_ok=False)
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            entries = [info for info in archive.infolist() if not info.is_dir()]
-            if not entries or len(entries) > MAX_PROJECT_FILES:
+            all_entries = archive.infolist()
+            entries = [info for info in all_entries if not info.is_dir()]
+            if not entries or len(all_entries) > MAX_PROJECT_FILES:
                 raise ValueError("ZIP must contain 1–100 files.")
             total_size = 0
             extracted = []
@@ -308,7 +309,10 @@ Request: <code>{request_id}</code>",
         bot.reply_to(message, "🕓 Upload received and sent to the owner for approval. You will be notified after review.")
     except Exception as exc:
         if target is not None:
-            target.unlink(missing_ok=True)
+            if target.parent != UPLOAD_DIR and UPLOAD_DIR in target.parents:
+                shutil.rmtree(target.parent, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
         if request_id:
             with db() as conn:
                 conn.execute("DELETE FROM pending_uploads WHERE id=?", (request_id,))
@@ -355,6 +359,11 @@ def manage_file(call):
                 )
                 return
             run_docker(["rm", "-f", container_name])
+            mount_args = (
+                ["-v", f"{path}:/app/{path.name}:ro"]
+                if path.parent == UPLOAD_DIR
+                else ["-v", f"{path.parent}:/app:ro"]
+            )
             args = [
                 "run", "-d", "--name", container_name,
                 "--network", "none",
@@ -364,7 +373,7 @@ def manage_file(call):
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
                 "--init", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-                "-v", f"{path.parent}:/app:ro",
+                *mount_args,
                 image, *command,
             ]
             result = run_docker(args, timeout=90)
