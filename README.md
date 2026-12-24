@@ -26,7 +26,7 @@ Billing and web dashboards are not included in this version. Subscription and ow
 - A Telegram bot token
 - Your numeric Telegram user ID
 
-Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or dedicated server.
+Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or dedicated server. See [RAILWAY.md](RAILWAY.md) for the Railway-specific architecture boundary and the separate-worker design required before a Railway migration.
 
 ## Setup
 
