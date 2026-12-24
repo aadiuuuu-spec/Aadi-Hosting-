@@ -371,7 +371,7 @@ def manage_file(call):
     bot.answer_callback_query(call.id, "Working…")
     progress = None
     try:
-        if action == "start":
+        if action in ("start", "restart"):
             project_root = project_root_for(path)
             entry_path = path.name if project_root == UPLOAD_DIR else path.relative_to(project_root).as_posix()
             container_entry = f"/app/{entry_path}"
