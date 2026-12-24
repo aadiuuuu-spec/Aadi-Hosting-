@@ -52,11 +52,24 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         return bool(row and row["value"] == "1")
 
     def user_limit(uid):
+        from datetime import datetime, timezone
         with connect() as conn:
             row = conn.execute("SELECT file_limit,banned FROM user_controls WHERE user_id=?", (uid,)).fetchone()
-            if row and row["banned"]:
-                return 0
-            return row["file_limit"] if row and row["file_limit"] is not None else default_limit
+            sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+        if row and row["banned"]:
+            return 0
+        custom = row["file_limit"] if row and row["file_limit"] is not None else None
+        subscribed = False
+        if sub:
+            try:
+                expiry = datetime.fromisoformat(sub["expires_at"])
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                subscribed = expiry > datetime.now(timezone.utc)
+            except ValueError:
+                subscribed = False
+        plan_limit = max(default_limit, 5) if subscribed else default_limit
+        return custom if custom is not None else plan_limit
 
     def owner_only(message):
         if not is_owner(message.from_user.id):
@@ -228,7 +241,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, "Reply to a message with /broadcast to send it to known users.")
             return
         with connect() as conn:
-            ids = [r[0] for r in conn.execute("SELECT DISTINCT user_id FROM files").fetchall()]
+            ids = [r[0] for r in conn.execute("SELECT DISTINCT user_id FROM user_controls").fetchall()]
         ok = failed = 0
         for uid in ids:
             try:
@@ -249,6 +262,23 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             conn.execute("UPDATE bot_settings SET value=? WHERE key='locked'", (value,))
         audit(message.from_user.id, "lock_bot" if value == "1" else "unlock_bot")
         bot.reply_to(message, "🔒 Uploads locked." if value == "1" else "🔓 Uploads unlocked.")
+
+
+    @bot.message_handler(commands=["subscriptions"])
+    def my_subscription(message):
+        uid = message.from_user.id
+        with connect() as conn:
+            row = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+        if not row:
+            bot.reply_to(message, f"🆓 Free plan · project limit {user_limit(uid)}.")
+            return
+        from datetime import datetime, timezone
+        try:
+            expiry = datetime.fromisoformat(row["expires_at"])
+            active = expiry > datetime.now(timezone.utc)
+        except ValueError:
+            active = False
+        bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
 
     @bot.message_handler(commands=["addsubscription"])
     def add_subscription(message):
