@@ -31,7 +31,7 @@ jobs:
           python - <<'PY'
           import ast
           from pathlib import Path
-          for name in ("bot.py", "admin_features.py", "dependency_manager.py"):
+          for name in ("bot.py", "admin_features.py", "dependency_manager.py", "project_workflows.py"):
               ast.parse(Path(name).read_text(encoding="utf-8"))
           print("Python source parsed successfully")
           PY
