@@ -10,6 +10,22 @@ PACKAGE_SPEC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*(?:\[[A-Za-z0-9._,-]+\])
 NPM_SPEC = re.compile(r"^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+(?:@[A-Za-z0-9.*+_~^!=-]+)?$")
 
 
+def dependency_manifests(project_root, language):
+    """Return supported dependency manifests present in a project."""
+    root = Path(project_root).resolve()
+    names = {
+        "python": ("requirements.txt", "pyproject.toml"),
+        "javascript": ("package.json",),
+    }.get(language)
+    if names is None:
+        raise ValueError("Unsupported project language.")
+    return tuple(root / name for name in names if (root / name).is_file())
+
+
+def has_dependency_manifest(project_root, language):
+    return bool(dependency_manifests(project_root, language))
+
+
 def validate_packages(language, packages):
     if language not in {"python", "javascript"}:
         raise ValueError("Unsupported project language.")
