@@ -133,16 +133,78 @@ def detect_javascript_packages(project_root: str | Path) -> list[str]:
     return sorted(packages, key=str.lower)
 
 
-def persist_detected_manifest(project_root: str | Path, language: str, packages: list[str]) -> Path:
-    """Persist detected package names as a normal manifest for repeatable rebuilds."""
+def _normalized_package_name(value: str) -> str:
+    return re.sub(r"[-_.]+", "-", value).lower()
+
+
+def manifest_declared_packages(project_root: str | Path, language: str) -> set[str]:
+    """Read package names already declared by the project's dependency manifests."""
     root = Path(project_root).resolve()
+    declared: set[str] = set()
     if language == "python":
-        path = root / "requirements.txt"
+        requirements = root / "requirements.txt"
+        if requirements.is_file():
+            for line in requirements.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = line.strip()
+                if not line or line.startswith(("#", "-", "http:", "https:", "git+")):
+                    continue
+                match = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+                if match:
+                    declared.add(_normalized_package_name(match.group(1)))
+        pyproject = root / "pyproject.toml"
+        if pyproject.is_file():
+            try:
+                import tomllib
+                data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+                project = data.get("project", {})
+                dependencies = list(project.get("dependencies", []))
+                for group in project.get("optional-dependencies", {}).values():
+                    dependencies.extend(group if isinstance(group, list) else [])
+                poetry = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
+                dependencies.extend(poetry.keys() if isinstance(poetry, dict) else [])
+                for spec in dependencies:
+                    match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", str(spec))
+                    if match:
+                        declared.add(_normalized_package_name(match.group(1)))
+            except (OSError, ValueError, TypeError):
+                pass
+        return declared
+    if language == "javascript":
+        package_json = root / "package.json"
+        if package_json.is_file():
+            try:
+                data = json.loads(package_json.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    for field in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+                        values = data.get(field, {})
+                        if isinstance(values, dict):
+                            declared.update(str(name).lower() for name in values)
+            except (OSError, ValueError):
+                pass
+        return declared
+    raise ValueError("Unsupported project language.")
+
+
+def persist_detected_manifest(project_root: str | Path, language: str, packages: list[str]) -> Path:
+    """Persist statically detected packages without duplicating declared versions."""
+    root = Path(project_root).resolve()
+    declared = manifest_declared_packages(root, language)
+    missing = [
+        package for package in packages
+        if _normalized_package_name(package) not in declared
+        and re.fullmatch(r"(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9][A-Za-z0-9._+-]*", package)
+    ]
+    if language == "python":
+        requirements = root / "requirements.txt"
+        if requirements.is_file() or not (root / "pyproject.toml").is_file():
+            path = requirements
+        else:
+            path = root / "aadi-imports.txt"
         existing = set()
         if path.is_file():
             existing = {line.strip() for line in path.read_text(encoding="utf-8", errors="ignore").splitlines()
                         if line.strip() and not line.lstrip().startswith("#")}
-        path.write_text("\n".join(sorted(existing | set(packages), key=str.lower)) + "\n", encoding="utf-8")
+        path.write_text("\n".join(sorted(existing | set(missing), key=str.lower)) + "\n", encoding="utf-8")
         return path
     if language == "javascript":
         path = root / "package.json"
@@ -156,7 +218,7 @@ def persist_detected_manifest(project_root: str | Path, language: str, packages:
         deps = data.setdefault("dependencies", {})
         if not isinstance(deps, dict):
             raise ValueError("package.json dependencies must be an object.")
-        for package in packages:
+        for package in missing:
             deps.setdefault(package, "*")
         path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         return path
