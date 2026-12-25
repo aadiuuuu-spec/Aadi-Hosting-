@@ -251,6 +251,16 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             disable_web_page_preview=True,
         )
 
+    def admin_panel_keyboard():
+        kb = types.InlineKeyboardMarkup(row_width=2)
+        kb.row(
+            types.InlineKeyboardButton("➕ Add Admin", callback_data="adm:add_admin"),
+            types.InlineKeyboardButton("➖ Remove Admin", callback_data="adm:remove_admin"),
+        )
+        kb.add(types.InlineKeyboardButton("📋 List Admins", callback_data="adm:list_admins"))
+        kb.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data="adm:back"))
+        return kb
+
     @bot.message_handler(commands=["admin", "adminpanel"])
     def admin_panel(message):
         if not owner_only(message):
@@ -260,10 +270,57 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
-        kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.add(types.InlineKeyboardButton("🕓 Pending approvals", callback_data="adm:pending"))
-        kb.add(types.InlineKeyboardButton("🔒 Lock bot" if not locked() else "🔓 Unlock bot", callback_data="adm:toggle_lock"))
-        bot.reply_to(message, f"👑 <b>Owner panel</b>\nUsers: {users}\nProjects: {projects}\nPending: {pending}\nBanned: {banned}\n\nCommands: /ban ID, /unban ID, /setlimit ID COUNT, /broadcast (reply to a message)", reply_markup=kb)
+            admins = conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
+        body = (
+            "👑 <b>Admin Panel</b>\n"
+            "────────────────────\n"
+            f"👥 Users: <b>{users}</b>\n"
+            f"📁 Projects: <b>{projects}</b>\n"
+            f"🕓 Pending approvals: <b>{pending}</b>\n"
+            f"🚫 Banned users: <b>{banned}</b>\n"
+            f"🛡️ Admin accounts: <b>{admins}</b>\n\n"
+            "<i>Manage who can access the hosting administration.</i>"
+        )
+        bot.reply_to(message, body, reply_markup=admin_panel_keyboard())
+
+    def process_admin_id_prompt(message, action):
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return
+        raw = (message.text or "").strip()
+        if raw.lower() == "/cancel":
+            bot.reply_to(message, "✖ Admin action cancelled.")
+            return
+        if not raw.isdigit() or int(raw) <= 0:
+            prompt = bot.reply_to(message, "Send a valid positive numeric Telegram user ID, or /cancel.")
+            bot.register_next_step_handler(prompt, lambda m: process_admin_id_prompt(m, action))
+            return
+        target_id = int(raw)
+        if target_id == admin_id:
+            bot.reply_to(message, "ℹ️ The primary owner is already protected as owner.")
+            return
+        with connect() as conn:
+            if action == "add":
+                result = conn.execute("INSERT OR IGNORE INTO admins(user_id) VALUES(?)", (target_id,))
+                changed = result.rowcount > 0
+            else:
+                result = conn.execute("DELETE FROM admins WHERE user_id=? AND user_id<>?", (target_id, admin_id))
+                changed = result.rowcount > 0
+        if changed:
+            audit(message.from_user.id, "add_admin" if action == "add" else "remove_admin", target_id)
+            bot.reply_to(message, f"✅ Admin {'added' if action == 'add' else 'removed'}: <code>{target_id}</code>.")
+            if action == "add":
+                try:
+                    bot.send_message(target_id, "🛡️ You have been granted Aadi X Host admin access.")
+                except Exception:
+                    pass
+            else:
+                try:
+                    bot.send_message(target_id, "ℹ️ Your Aadi X Host admin access has been removed.")
+                except Exception:
+                    pass
+        else:
+            bot.reply_to(message, f"ℹ️ User <code>{target_id}</code> is {'already an admin' if action == 'add' else 'not an admin'}.")
 
     @bot.message_handler(commands=["pending"])
     def pending_cmd(message):
@@ -759,6 +816,36 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
             except Exception:
                 pass
+            return
+        if call.data == "adm:add_admin":
+            bot.answer_callback_query(call.id)
+            prompt = bot.send_message(call.message.chat.id, "➕ Send the Telegram user ID to promote to admin, or /cancel.")
+            bot.register_next_step_handler(prompt, lambda m: process_admin_id_prompt(m, "add"))
+            return
+        if call.data == "adm:remove_admin":
+            bot.answer_callback_query(call.id)
+            prompt = bot.send_message(call.message.chat.id, "➖ Send the Telegram user ID to remove from admins, or /cancel.")
+            bot.register_next_step_handler(prompt, lambda m: process_admin_id_prompt(m, "remove"))
+            return
+        if call.data == "adm:list_admins":
+            with connect() as conn:
+                rows = conn.execute("SELECT user_id FROM admins ORDER BY user_id").fetchall()
+            lines = [
+                f"• <code>{row['user_id']}</code> {'👑 Owner' if row['user_id'] == admin_id else '🛡️ Admin'}"
+                for row in rows
+            ]
+            bot.answer_callback_query(call.id)
+            body = "📋 <b>Current Admins</b>\n\n" + ("\n".join(lines) if lines else "<i>No admins configured.</i>")
+            bot.edit_message_text(body, call.message.chat.id, call.message.message_id, reply_markup=admin_panel_keyboard())
+            return
+        if call.data == "adm:back":
+            bot.answer_callback_query(call.id)
+            keyboard_factory = getattr(bot, "_aadi_host_main_menu_keyboard", None)
+            bot.send_message(
+                call.message.chat.id,
+                "🏠 Main menu",
+                reply_markup=keyboard_factory(call.from_user.id) if keyboard_factory else None,
+            )
             return
         if call.data == "adm:pending":
             bot.answer_callback_query(call.id)
