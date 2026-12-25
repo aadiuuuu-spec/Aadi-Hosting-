@@ -240,7 +240,7 @@ def main_menu_keyboard(user_id):
         kb.row(types.KeyboardButton("💳 Subscriptions"), types.KeyboardButton("📢 Broadcast"))
         kb.row(
             types.KeyboardButton("🔓 Unlock Bot" if locked else "🔒 Lock Bot"),
-            types.KeyboardButton("🟢 Running All Code"),
+            types.KeyboardButton("🟢 Run All Code"),
         )
         kb.row(types.KeyboardButton("👥 User Management"), types.KeyboardButton("📋 Pending Files"))
         kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("📦 Manual Install"))
