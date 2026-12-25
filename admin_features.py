@@ -250,11 +250,153 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                    types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
             bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['project_name'] or row['filename'])}</code>\nSource: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
 
-    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:") or c.data.startswith("users:") or c.data.startswith("userpanel:") or c.data.startswith("user:") or c.data.startswith("userprojects:")))
+    def subscription_menu_keyboard():
+        kb = types.InlineKeyboardMarkup(row_width=2)
+        kb.row(types.InlineKeyboardButton("➕ Add Subscription", callback_data="sub:add"),
+               types.InlineKeyboardButton("➖ Remove Subscription", callback_data="sub:remove"))
+        kb.add(types.InlineKeyboardButton("🔍 Check Subscription", callback_data="sub:check"))
+        kb.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data="sub:back"))
+        return kb
+
+    def show_subscription_menu(chat_id, message_id=None):
+        body = "💳 <b>Subscription Management</b>\nSelect an action:"
+        if message_id is None:
+            bot.send_message(chat_id, body, reply_markup=subscription_menu_keyboard())
+        else:
+            bot.edit_message_text(body, chat_id, message_id, reply_markup=subscription_menu_keyboard())
+
+    def process_subscription_menu_input(message, action):
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return
+        raw = (message.text or "").strip()
+        if raw.lower() == "/cancel":
+            bot.reply_to(message, "✖ Cancelled.")
+            return
+        parts = raw.split()
+        if action == "add":
+            if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit() or int(parts[0]) <= 0 or not 1 <= int(parts[1]) <= 3650:
+                prompt = bot.reply_to(message, "Send USER_ID DAYS (example: 123456789 30; days 1–3650), or /cancel.")
+                bot.register_next_step_handler(prompt, lambda m: process_subscription_menu_input(m, action))
+                return
+            from datetime import datetime, timedelta, timezone
+            uid, days = int(parts[0]), int(parts[1])
+            expiry = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+            with connect() as conn:
+                conn.execute("INSERT INTO subscriptions(user_id,expires_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at", (uid, expiry))
+            audit(message.from_user.id, "add_subscription", f"{uid}:{days}")
+            bot.reply_to(message, f"✅ Subscription active for <code>{uid}</code> until <code>{expiry[:10]}</code>.")
+        elif action == "remove":
+            if len(parts) != 1 or not parts[0].isdigit() or int(parts[0]) <= 0:
+                prompt = bot.reply_to(message, "Send the numeric USER_ID to remove, or /cancel.")
+                bot.register_next_step_handler(prompt, lambda m: process_subscription_menu_input(m, action))
+                return
+            uid = int(parts[0])
+            with connect() as conn:
+                conn.execute("DELETE FROM subscriptions WHERE user_id=?", (uid,))
+            audit(message.from_user.id, "remove_subscription", uid)
+            bot.reply_to(message, f"✅ Subscription removed for <code>{uid}</code>.")
+        elif action == "check":
+            if len(parts) != 1 or not parts[0].isdigit() or int(parts[0]) <= 0:
+                prompt = bot.reply_to(message, "Send the numeric USER_ID to check, or /cancel.")
+                bot.register_next_step_handler(prompt, lambda m: process_subscription_menu_input(m, action))
+                return
+            uid = int(parts[0])
+            with connect() as conn:
+                row = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
+            if row:
+                bot.reply_to(message, f"💳 Subscription for <code>{uid}</code> expires: <code>{html.escape(row['expires_at'])}</code>.")
+            else:
+                bot.reply_to(message, f"ℹ️ No subscription found for <code>{uid}</code>.")
+
+    def show_channel_management(chat_id, message_id=None):
+        with connect() as conn:
+            rows = conn.execute("SELECT channel,invite_link FROM force_join_channels ORDER BY channel").fetchall()
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        lines = []
+        for row in rows:
+            channel_id = str(row["channel"])
+            title = channel_id
+            try:
+                title = bot.get_chat(channel_id).title or channel_id
+            except Exception:
+                pass
+            lines.append(f"• <b>{html.escape(title)}</b> · <code>{html.escape(channel_id)}</code>")
+            kb.add(types.InlineKeyboardButton(f"✖ Remove {title[:35]}", callback_data=f"channel:remove:{channel_id}"))
+        kb.add(types.InlineKeyboardButton("➕ Add Channel", callback_data="channel:add"))
+        kb.add(types.InlineKeyboardButton("↻ Refresh", callback_data="channel:refresh"))
+        kb.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data="channel:back"))
+        body = ("📢 <b>Force-join Channels</b>\n" +
+                (f"🔒 {len(rows)} channel(s) active. Users must join every channel before uploading.\n\n" + "\n".join(lines)
+                 if rows else "🔕 No required channels configured. Users can upload without a channel gate."))
+        if message_id is None:
+            bot.send_message(chat_id, body, reply_markup=kb, disable_web_page_preview=True)
+        else:
+            try:
+                bot.edit_message_text(body, chat_id, message_id, reply_markup=kb, disable_web_page_preview=True)
+            except Exception as exc:
+                if "message is not modified" not in str(exc).lower():
+                    raise
+
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:") or c.data.startswith("users:") or c.data.startswith("userpanel:") or c.data.startswith("user:") or c.data.startswith("userprojects:") or c.data.startswith("sub:") or c.data.startswith("channel:")))
     def admin_callbacks(call):
         if not is_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Owner only.", show_alert=True)
             return
+        if call.data.startswith("sub:"):
+            action = call.data.split(":", 1)[1]
+            if action == "back":
+                bot.answer_callback_query(call.id)
+                keyboard_factory = getattr(bot, "_aadi_host_main_menu_keyboard", None)
+                bot.send_message(call.message.chat.id, "Main menu",
+                                 reply_markup=keyboard_factory(call.from_user.id) if keyboard_factory else None)
+                return
+            if action not in {"add", "remove", "check"}:
+                bot.answer_callback_query(call.id, "Unknown subscription action.", show_alert=True)
+                return
+            bot.answer_callback_query(call.id)
+            prompt_text = {
+                "add": "Send USER_ID DAYS (example: 123456789 30). /cancel to abort.",
+                "remove": "Send the USER_ID whose subscription should be removed. /cancel to abort.",
+                "check": "Send the USER_ID whose subscription you want to check. /cancel to abort.",
+            }[action]
+            prompt = bot.send_message(call.message.chat.id, prompt_text)
+            bot.register_next_step_handler(prompt, lambda m: process_subscription_menu_input(m, action))
+            return
+
+        if call.data.startswith("channel:"):
+            parts = call.data.split(":", 2)
+            action = parts[1] if len(parts) > 1 else ""
+            if action == "back":
+                bot.answer_callback_query(call.id)
+                keyboard_factory = getattr(bot, "_aadi_host_main_menu_keyboard", None)
+                bot.send_message(call.message.chat.id, "Main menu",
+                                 reply_markup=keyboard_factory(call.from_user.id) if keyboard_factory else None)
+                return
+            if action == "add":
+                bot.answer_callback_query(call.id)
+                prompt = bot.send_message(call.message.chat.id,
+                    "Send a public @channel or private channel ID followed by its invite link. "
+                    "You can also forward a channel post. /cancel to abort.")
+                bot.register_next_step_handler(prompt, process_channel_add_prompt)
+                return
+            if action == "refresh":
+                bot.answer_callback_query(call.id)
+                show_channel_management(call.message.chat.id, call.message.message_id)
+                return
+            if action == "remove" and len(parts) == 3:
+                channel_id = parts[2]
+                with connect() as conn:
+                    result = conn.execute("DELETE FROM force_join_channels WHERE channel=?", (channel_id,))
+                    removed = result.rowcount > 0
+                if removed:
+                    audit(call.from_user.id, "force_join_remove", channel_id)
+                bot.answer_callback_query(call.id, "Channel removed." if removed else "Channel not found.")
+                show_channel_management(call.message.chat.id, call.message.message_id)
+                return
+            bot.answer_callback_query(call.id, "Invalid channel action.", show_alert=True)
+            return
+
         if call.data == "users:noop":
             bot.answer_callback_query(call.id)
             return
@@ -950,6 +1092,9 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         return kb
 
     def add_channel_from_text(message, raw):
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return
         parts = (raw or "").split()
         if len(parts) not in (1, 2):
             bot.reply_to(message, "Send: @channel [invite_link]")
@@ -957,6 +1102,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         channel = parts[0]
         try:
             chat = bot.get_chat(channel)
+            bot_member = bot.get_chat_member(chat.id, bot.get_me().id)
+            if bot_member.status not in ("administrator", "creator"):
+                bot.reply_to(message, "⛔ Make the bot an administrator in that channel before adding it.")
+                return
             invite = parts[1] if len(parts) == 2 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
             if not invite:
                 bot.reply_to(message, "Private channels require an invite link.")
@@ -969,6 +1118,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, f"Could not add channel: <code>{html.escape(str(exc)[:200])}</code>")
 
     def process_channel_add_prompt(message):
+        # Next-step handlers can receive messages from any group member; re-check
+        # authorization here instead of trusting the user who opened the prompt.
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return
         if (message.text or "").strip().lower() == "/cancel":
             bot.reply_to(message, "Channel setup cancelled.")
             return
@@ -977,7 +1131,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         forwarded_chat = getattr(message, "forward_from_chat", None)
         if forwarded_chat is not None:
             try:
+                if getattr(forwarded_chat, "type", None) != "channel":
+                    bot.reply_to(message, "Forward a post from a channel, not a group or private chat.")
+                    return
                 chat = bot.get_chat(forwarded_chat.id)
+                bot_member = bot.get_chat_member(chat.id, bot.get_me().id)
+                if bot_member.status not in ("administrator", "creator"):
+                    bot.reply_to(message, "⛔ Make the bot an administrator in that channel before adding it.")
+                    return
                 invite = getattr(chat, "invite_link", None)
                 if not invite and getattr(chat, "username", None):
                     invite = f"https://t.me/{chat.username}"
@@ -1015,11 +1176,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not owner_only(message):
             return
         parts = (message.text or "").split()
-        if len(parts) == 1 or (message.text or "").strip() == "📢 Channel Add":
-            prompt = bot.reply_to(message, "Send the public @channel or private channel ID plus invite link. /cancel to abort.")
-            bot.register_next_step_handler(prompt, process_channel_add_prompt)
+        if len(parts) > 1 and (message.text or "").strip() != "📢 Channel Add":
+            add_channel_from_text(message, " ".join(parts[1:]))
             return
-        add_channel_from_text(message, " ".join(parts[1:]))
+        show_channel_management(message.chat.id)
 
     @bot.message_handler(commands=["channelremove"])
     def channel_remove(message):
@@ -1251,14 +1411,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     def subscription_menu(message):
         if not owner_only(message):
             return
-        bot.reply_to(
-            message,
-            "💳 <b>Subscription management</b>\n"
-            "/subscriptions — view your plan\n"
-            "/addsubscription USER_ID DAYS\n"
-            "/removesubscription USER_ID\n"
-            "/checksubscription USER_ID",
-        )
+        show_subscription_menu(message.chat.id)
 
     def admin_all_files(message):
         if not owner_only(message):
@@ -1280,9 +1433,9 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             )
 
     @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() in {
-        "⚡ Bot Speed", "📊 Statistics", "📦 Manual Install", "👤 My Info",
+        "⚡ Bot Speed", "📊 Statistics", "📦 Manual Install", "🛠️ Manual Install", "👤 My Info",
         "📢 Updates Channel", "📞 Contact Owner", "💳 Subscriptions",
-        "📢 Broadcast", "🔒 Lock Bot", "🔓 Unlock Bot", "🟢 Running All Code",
+        "📢 Broadcast", "🔒 Lock Bot", "🔓 Unlock Bot", "🟢 Run All Code",
         "👥 User Management", "📋 Pending Files", "👑 Admin Panel",
         "📢 Channel Add", "📂 Check All Files",
     })
@@ -1295,8 +1448,9 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             "👤 My Info": myinfo,
             "📢 Updates Channel": updates,
             "📞 Contact Owner": contact,
+            "🛠️ Manual Install": manual_install_request,
             "📢 Broadcast": broadcast,
-            "🟢 Running All Code": run_all_projects,
+            "🟢 Run All Code": run_all_projects,
             "👥 User Management": user_management,
             "📋 Pending Files": pending_cmd,
             "👑 Admin Panel": admin_panel,
