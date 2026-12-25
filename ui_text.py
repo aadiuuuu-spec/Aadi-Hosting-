@@ -23,12 +23,12 @@ _RESTORE = str.maketrans({
 
 def small_caps(value):
     """Return a small-caps display label without changing non-ASCII symbols."""
-    return str(value).translate(_SMALL_CAPS)
+    return str(value).lower().translate(_SMALL_CAPS)
 
 
 def restore_small_caps(value):
     """Normalize our display alphabet so reply-keyboard routing stays stable."""
-    return str(value).translate(_RESTORE)
+    return str(value).translate(_RESTORE).title()
 
 
 def keyboard_button(text, *args, **kwargs):
