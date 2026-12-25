@@ -496,7 +496,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                         call.message.chat.id,
                         f"📁 <b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\n"
                         f"Owner: <code>{uid}</code> · ID: <code>{row['id']}</code>",
-                        reply_markup=file_keyboard(row["id"]),
+                        reply_markup=file_keyboard(row["id"], back_user_id=uid),
                     )
             return
         if call.data.startswith("user:"):
@@ -937,7 +937,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             return
         bot.send_message(message.chat.id, f"📁 <b>Projects for</b> <code>{uid}</code>")
         for row in rows:
-            kb = file_keyboard(row["id"])
+            kb = file_keyboard(row["id"], back_user_id=uid)
             bot.send_message(message.chat.id,
                 f"<b>{html.escape(row['filename'])}</b> · {html.escape(row['language'])}\n<code>{row['id']}</code>",
                 reply_markup=kb)
