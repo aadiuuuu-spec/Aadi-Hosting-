@@ -79,6 +79,13 @@ class AdminMenuContractTests(unittest.TestCase):
         self.assertIn("administrator", add_prompt)
         self.assertIn("administrator", add_text)
 
+    def test_admin_manual_install_menu_can_select_any_users_project(self):
+        menu = ast.unparse(find_function(self.admin_tree, "manual_install_menu"))
+        self.assertIn("admin_view = is_admin", menu)
+        self.assertIn("FROM files ORDER BY created_at DESC LIMIT 100", menu)
+        self.assertIn("WHERE user_id=?", menu)
+        self.assertIn("owner_suffix", menu)
+
     def test_pending_zip_archive_is_retained_for_owner_review(self):
         pending_schema = find_function(self.admin_tree, "show_pending")
         show_pending = ast.unparse(pending_schema)
