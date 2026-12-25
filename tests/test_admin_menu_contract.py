@@ -79,6 +79,15 @@ class AdminMenuContractTests(unittest.TestCase):
         self.assertIn("administrator", add_prompt)
         self.assertIn("administrator", add_text)
 
+    def test_project_controls_follow_container_state_and_keep_restart_policy(self):
+        keyboard = ast.unparse(find_function(self.bot_tree, "file_keyboard"))
+        self.assertIn("State.Running", keyboard)
+        self.assertIn("if is_running", keyboard)
+        self.assertIn("start:", keyboard)
+        self.assertIn("stop:", keyboard)
+        self.assertEqual(self.bot_source.count('"--restart", "unless-stopped"'), 1)
+        self.assertIn('"--restart", "unless-stopped"', self.admin_source)
+
     def test_admin_manual_install_menu_can_select_any_users_project(self):
         menu = ast.unparse(find_function(self.admin_tree, "manual_install_menu"))
         self.assertIn("admin_view = is_admin", menu)
