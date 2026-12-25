@@ -1448,7 +1448,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             "👤 My Info": myinfo,
             "📢 Updates Channel": updates,
             "📞 Contact Owner": contact,
-            "🛠️ Manual Install": manual_install,
+            "🛠️ Manual Install": manual_install_request,
             "📢 Broadcast": broadcast,
             "🟢 Run All Code": run_all_projects,
             "👥 User Management": user_management,
