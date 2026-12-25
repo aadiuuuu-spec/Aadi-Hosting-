@@ -1131,7 +1131,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         forwarded_chat = getattr(message, "forward_from_chat", None)
         if forwarded_chat is not None:
             try:
+                if getattr(forwarded_chat, "type", None) != "channel":
+                    bot.reply_to(message, "Forward a post from a channel, not a group or private chat.")
+                    return
                 chat = bot.get_chat(forwarded_chat.id)
+                bot_member = bot.get_chat_member(chat.id, bot.get_me().id)
+                if bot_member.status not in ("administrator", "creator"):
+                    bot.reply_to(message, "⛔ Make the bot an administrator in that channel before adding it.")
+                    return
                 invite = getattr(chat, "invite_link", None)
                 if not invite and getattr(chat, "username", None):
                     invite = f"https://t.me/{chat.username}"
