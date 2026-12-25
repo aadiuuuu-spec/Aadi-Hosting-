@@ -1,5 +1,7 @@
+import os
 import re
 import shutil
+import stat
 import subprocess
 import uuid
 from pathlib import Path
@@ -53,8 +55,47 @@ def _docker(args, timeout):
     )
 
 
-def _size_bytes(root):
-    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+def _size_bytes(root, max_bytes=MAX_DEPENDENCY_BYTES):
+    """Count only regular files without following package-created symlinks."""
+    root = Path(root).resolve(strict=True)
+    total = 0
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    raise RuntimeError("Dependency output contains a symbolic link; refusing to copy it into the host.")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(Path(entry.path))
+                elif stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+                    if total > max_bytes:
+                        raise RuntimeError("Installed dependencies exceed the 200 MB project limit.")
+                else:
+                    raise RuntimeError("Dependency output contains an unsupported filesystem entry.")
+    return total
+
+
+def _promote_stage(stage_dir, final_dir):
+    """Replace an existing dependency tree while preserving it if promotion fails."""
+    stage_dir = Path(stage_dir)
+    final_dir = Path(final_dir)
+    backup_dir = final_dir.parent / f".{final_dir.name}.{uuid.uuid4().hex}.backup"
+    had_previous = final_dir.exists() or final_dir.is_symlink()
+    if final_dir.is_symlink() or (had_previous and not final_dir.is_dir()):
+        raise RuntimeError("Existing dependency target is not a safe directory.")
+    if had_previous:
+        final_dir.rename(backup_dir)
+    try:
+        stage_dir.rename(final_dir)
+    except Exception:
+        if had_previous and backup_dir.exists():
+            backup_dir.rename(final_dir)
+        raise
+    if had_previous:
+        shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def install_project_dependencies(project_id, project_path, language, data_dir, packages=(), project_root=None):
@@ -172,9 +213,7 @@ def install_project_dependencies(project_id, project_path, language, data_dir, p
                 raise RuntimeError("Project node_modules must be absent or empty before dependency installation.")
             node_mountpoint.mkdir(exist_ok=True)
 
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        stage_dir.rename(final_dir)
+        _promote_stage(stage_dir, final_dir)
         return f"Dependencies installed successfully ({total // (1024 * 1024)} MB).\n{output[-2500:]}"
     except subprocess.TimeoutExpired:
         raise RuntimeError("Dependency build timed out after 10 minutes.")
