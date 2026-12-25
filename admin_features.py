@@ -1433,7 +1433,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             )
 
     @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() in {
-        "⚡ Bot Speed", "📊 Statistics", "📦 Manual Install", "👤 My Info",
+        "⚡ Bot Speed", "📊 Statistics", "📦 Manual Install", "🛠️ Manual Install", "👤 My Info",
         "📢 Updates Channel", "📞 Contact Owner", "💳 Subscriptions",
         "📢 Broadcast", "🔒 Lock Bot", "🔓 Unlock Bot", "🟢 Run All Code",
         "👥 User Management", "📋 Pending Files", "👑 Admin Panel",
@@ -1447,7 +1447,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             "📦 Manual Install": manual_install_request,
             "👤 My Info": myinfo,
             "📢 Updates Channel": updates,
-            "📞 Contact Owner": contact,
+            "📞 Contact Owner": contact,\n            "🛠️ Manual Install": manual_install,
             "📢 Broadcast": broadcast,
             "🟢 Run All Code": run_all_projects,
             "👥 User Management": user_management,
