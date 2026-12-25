@@ -1398,7 +1398,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     mount += ["-v", f"{dependency_dir}:/deps:ro"]
                 elif (dependency_dir / "node_modules").is_dir() and row["language"] == "javascript":
                     mount += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
-                args = ["docker", "run", "-d", "--name", name, "--network", os.getenv("HOSTING_NETWORK", "bridge"),
+                args = ["docker", "run", "-d", "--name", name, "--restart", "unless-stopped", "--network", os.getenv("HOSTING_NETWORK", "bridge"),
                         "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
                         "--pids-limit", "48", "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
