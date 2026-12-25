@@ -99,8 +99,10 @@ class AdminMenuContractTests(unittest.TestCase):
         self.assertIn("Tap a project", list_content)
         self.assertIn("Main File", detail)
         self.assertIn("Status", detail)
-        self.assertIn("files:back", navigation)
+        self.assertIn("files:back:", navigation)
+        self.assertIn("back_user_id", navigation)
         self.assertIn("file_keyboard", navigation)
+        self.assertIn("back_user_id=uid", self.admin_source)
 
     def test_admin_manual_install_menu_can_select_any_users_project(self):
         menu = ast.unparse(find_function(self.admin_tree, "manual_install_menu"))
