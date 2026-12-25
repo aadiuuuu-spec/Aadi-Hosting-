@@ -304,6 +304,14 @@ def start(message):
     """
     user = message.from_user
     user_id = user.id
+    membership_check = getattr(bot, "_aadi_host_check_membership", None)
+    if membership_check and not membership_check(user_id):
+        bot.send_message(
+            message.chat.id,
+            "🔐 Join the support group and every required channel to use Aadi X Host.",
+            reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
+        )
+        return
     with db() as conn:
         conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
     display_name = html.escape(user.first_name or "there")
@@ -331,9 +339,18 @@ def start(message):
                 pass
 
     with db() as conn:
-        project_count = conn.execute(
+        approved_count = conn.execute(
             "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
         ).fetchone()[0]
+        pending_count = conn.execute(
+            "SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)
+        ).fetchone()[0]
+        wizard_count = conn.execute(
+            "SELECT COUNT(*) FROM upload_wizards WHERE user_id=?", (user_id,)
+        ).fetchone()[0]
+    project_count = approved_count + pending_count + wizard_count
+    quota = getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id)
+    quota_label = "∞" if quota == float("inf") else str(quota)
 
     welcome_text = (
         "╔═════════════════════╗\n"
@@ -344,7 +361,7 @@ def start(message):
         f"🆔 ID: <code>{user_id}</code>\n"
         f"✳️ Username: {username}\n"
         f"🏖️ Rank: {rank}{expiry_info}\n"
-        f"📁 Projects: <b>{project_count} / {MAX_FILES_PER_USER}</b>\n"
+        f"📁 Projects: <b>{project_count} / {quota_label}</b>\n"
         "──────────────────────\n\n"
         "⚡ <b>What can I do for you?</b>\n"
         "› Upload .py / .js scripts or .zip archives\n"
@@ -767,6 +784,16 @@ def manage_file(call):
     if call.from_user.id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(call.from_user.id) <= 0:
         bot.answer_callback_query(call.id, "Your hosting access is restricted.", show_alert=True)
         return
+    if action in ("start", "restart") and call.from_user.id != ADMIN_ID:
+        membership_check = getattr(bot, "_aadi_host_check_membership", None)
+        if membership_check and not membership_check(call.from_user.id):
+            bot.answer_callback_query(call.id, "Join the support group and required channels first.", show_alert=True)
+            bot.send_message(
+                call.message.chat.id,
+                "🔐 Membership is required before starting or restarting hosted projects.",
+                reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
+            )
+            return
 
     container_name = f"aadi-host-{row['id']}"
     path = Path(row["path"]).resolve()

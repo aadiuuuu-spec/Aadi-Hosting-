@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,79 @@ class AdminCallbackRoutingTests(unittest.TestCase):
             ):
                 with self.subTest(data=data):
                     self.assertTrue(is_routed(data))
+
+
+class MembershipGateTests(unittest.TestCase):
+    def test_support_group_and_configured_channels_are_both_required(self):
+        import os
+        from unittest.mock import patch
+
+        class MemberBot(FakeBot):
+            def __init__(self, statuses):
+                super().__init__()
+                self.statuses = statuses
+            def get_chat_member(self, channel, user_id):
+                status = self.statuses.get(str(channel), "left")
+                if isinstance(status, Exception):
+                    raise status
+                return type("Member", (), {"status": status, "is_member": status == "restricted"})()
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ,
+            {"SUPPORT_GROUP_ID": "-1004445995145", "SUPPORT_GROUP_URL": "https://t.me/Aadixbots"},
+        ):
+            bot = MemberBot({"-1004445995145": "member"})
+            register_admin_features(
+                bot, str(Path(tmp) / "hosting.db"), admin_id=12345,
+                default_limit=5, file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+            )
+            self.assertTrue(bot._aadi_host_check_membership(77))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"SUPPORT_GROUP_ID": "-1004445995145"},
+        ):
+            bot = MemberBot({"-1004445995145": "left"})
+            register_admin_features(
+                bot, str(Path(tmp) / "hosting.db"), admin_id=12345,
+                default_limit=5, file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+            )
+            self.assertFalse(bot._aadi_host_check_membership(77))
+
+
+class MembershipAndQuotaPolicyTests(unittest.TestCase):
+    def test_admin_is_exempt_from_membership_gate(self):
+        import os
+        from unittest.mock import patch
+
+        class DenyBot(FakeBot):
+            def get_chat_member(self, channel, user_id):
+                raise RuntimeError("membership API unavailable")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"SUPPORT_GROUP_ID": "-1004445995145"},
+        ):
+            bot = DenyBot()
+            register_admin_features(
+                bot, str(Path(tmp) / "hosting.db"), admin_id=12345,
+                default_limit=5, file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+            )
+            self.assertTrue(bot._aadi_host_check_membership(12345))
+
+    def test_non_owner_custom_limit_is_capped_at_five(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot = FakeBot()
+            register_admin_features(
+                bot, str(Path(tmp) / "hosting.db"), admin_id=12345,
+                default_limit=10, file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+            )
+            with sqlite3.connect(Path(tmp) / "hosting.db") as conn:
+                conn.execute("INSERT INTO user_controls(user_id,file_limit) VALUES(77,99)")
+            self.assertEqual(bot._aadi_host_user_limit(77), 5)
+            self.assertEqual(bot._aadi_host_user_limit(12345), float("inf"))
 
 
 class AdminDecisionPayloadTests(unittest.TestCase):

@@ -99,6 +99,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     def user_limit(uid):
         from datetime import datetime, timezone
+        if is_owner(uid):
+            return float("inf")
         with connect() as conn:
             row = conn.execute("SELECT file_limit,banned FROM user_controls WHERE user_id=?", (uid,)).fetchone()
             sub = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
@@ -114,8 +116,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 subscribed = expiry > datetime.now(timezone.utc)
             except ValueError:
                 subscribed = False
-        plan_limit = max(default_limit, 5) if subscribed else default_limit
-        return custom if custom is not None else plan_limit
+        # Match the reference bot's hard ceiling: subscriptions and
+        # custom limits cannot raise a regular account above five projects.
+        plan_limit = min(5, max(0, int(default_limit)))
+        effective = custom if custom is not None else (5 if subscribed else plan_limit)
+        try:
+            return min(5, max(0, int(effective)))
+        except (TypeError, ValueError):
+            return plan_limit
 
     def owner_only(message):
         if not is_owner(message.from_user.id):
@@ -129,7 +137,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, "🏓 Pong! Aadi X Host is online.")
             return
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
         bot.reply_to(message, f"🟢 <b>Bot online</b>\n👥 Users: {users}\n📁 Approved projects: {projects}\n🕓 Pending approvals: {pending}\n🔒 Locked: {'Yes' if locked() else 'No'}")
@@ -168,19 +176,43 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     @bot.message_handler(commands=["statistics"])
     def statistics(message):
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
-            projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
+            projects = conn.execute("SELECT id,user_id FROM files").fetchall()
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
+        running = 0
+        own_running = 0
+        for project in projects:
+            try:
+                check = subprocess.run(
+                    ["docker", "inspect", "-f", "{{.State.Running}}", f"aadi-host-{project['id']}"],
+                    capture_output=True, text=True, timeout=4, check=False,
+                )
+                if check.returncode == 0 and check.stdout.strip().lower() == "true":
+                    running += 1
+                    if project["user_id"] == message.from_user.id:
+                        own_running += 1
+            except Exception:
+                continue
+        started_at = getattr(bot, "_aadi_host_started_at", None)
+        uptime = max(0, int(time.monotonic() - started_at)) if started_at else 0
+        days, rem = divmod(uptime, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes, seconds = divmod(rem, 60)
+        uptime_text = f"{days}d {hours}h {minutes}m {seconds}s"
         bot.reply_to(
             message,
             "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
             "📊 <b>ʜᴏsᴛɪɴɢ sᴛᴀᴛɪsᴛɪᴄs</b>\n"
             "────────────────────\n"
             f"👥 ᴜsᴇʀs: <b>{users}</b>\n"
-            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{projects}</b>\n"
+            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{len(projects)}</b>\n"
+            f"🟢 ʀᴜɴɴɪɴɢ: <b>{running}</b>\n"
+            f"🤖 ʏᴏᴜʀ ʀᴜɴɴɪɴɢ: <b>{own_running}</b>\n"
             f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\n"
             f"🚫 ʀᴇsᴛʀɪᴄᴛᴇᴅ: <b>{banned}</b>\n"
+            f"⏱️ ᴜᴘᴛɪᴍᴇ: <b>{uptime_text}</b>\n"
+            f"🔒 sᴛᴀᴛᴜs: <b>{'Locked' if locked() else 'Unlocked'}</b>\n"
             "╰────────────────────"
         )
 
@@ -224,7 +256,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not owner_only(message):
             return
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
@@ -955,6 +987,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
 
     def submit_dependency_request(message, project_id, packages):
+        if not is_owner(message.from_user.id) and not member_of_required_channels(message.from_user.id):
+            bot.reply_to(
+                message,
+                "🔐 Join the support group and every required channel before requesting dependencies.",
+                reply_markup=join_keyboard(),
+            )
+            return
         if len(packages) > 20:
             bot.reply_to(message, "Maximum 20 packages per request.")
             return
@@ -1118,12 +1157,33 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
 
     def member_of_required_channels(uid):
+        # Owner and trusted admins retain access when membership cannot be
+        # checked, matching the reference bot's admin exemption.
+        if is_admin(uid):
+            return True
+        # The support group is mandatory in addition to every owner-configured
+        # force-join channel. Missing configuration or an API verification
+        # failure blocks access rather than silently bypassing the gate.
+        support_group_id = os.getenv("SUPPORT_GROUP_ID", "-1004445995145").strip()
+        if not support_group_id:
+            return False
+        try:
+            member = bot.get_chat_member(support_group_id, uid)
+            if member.status not in ("creator", "administrator", "member") and not (
+                member.status == "restricted" and bool(getattr(member, "is_member", False))
+            ):
+                return False
+        except Exception:
+            return False
+
         with connect() as conn:
             channels = conn.execute("SELECT channel FROM force_join_channels").fetchall()
         for item in channels:
             try:
-                status = bot.get_chat_member(item["channel"], uid).status
-                if status not in ("creator", "administrator", "member"):
+                member = bot.get_chat_member(item["channel"], uid)
+                if member.status not in ("creator", "administrator", "member") and not (
+                    member.status == "restricted" and bool(getattr(member, "is_member", False))
+                ):
                     return False
             except Exception:
                 return False
@@ -1131,12 +1191,32 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     def join_keyboard():
         kb = types.InlineKeyboardMarkup()
+        support_group_url = os.getenv("SUPPORT_GROUP_URL", "https://t.me/Aadixbots").strip()
+        if support_group_url:
+            kb.add(types.InlineKeyboardButton("💬 Join Support Group", url=support_group_url))
         with connect() as conn:
             channels = conn.execute("SELECT channel,invite_link FROM force_join_channels").fetchall()
         for item in channels:
-            kb.add(types.InlineKeyboardButton("📢 Join channel", url=item["invite_link"]))
-        kb.add(types.InlineKeyboardButton("🔄 I have joined", callback_data="join:check"))
+            if item["invite_link"]:
+                kb.add(types.InlineKeyboardButton("📢 Join channel", url=item["invite_link"]))
+        kb.add(types.InlineKeyboardButton("🔄 I have joined — Verify", callback_data="join:check"))
         return kb
+
+    @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data == "join:check")
+    def verify_required_membership(call):
+        if member_of_required_channels(call.from_user.id):
+            bot.answer_callback_query(call.id, "✅ Membership verified.")
+            try:
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+            except Exception:
+                pass
+            bot.send_message(call.message.chat.id, "✅ Membership verified. Send /start to continue.")
+        else:
+            bot.answer_callback_query(
+                call.id,
+                "❌ Join the support group and every required channel first.",
+                show_alert=True,
+            )
 
     def add_channel_from_text(message, raw):
         if not is_owner(message.from_user.id):
@@ -1257,14 +1337,6 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, "No force-join channels configured.")
             return
         bot.reply_to(message, "\n".join(f"• <code>{html.escape(r['channel'])}</code> — {html.escape(r['invite_link'])}" for r in rows))
-
-    @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data == "join:check")
-    def join_check_callback(call):
-        if member_of_required_channels(call.from_user.id):
-            bot.answer_callback_query(call.id, "Membership verified.")
-            bot.send_message(call.message.chat.id, "✅ Membership verified. You can upload your project now.")
-        else:
-            bot.answer_callback_query(call.id, "Join every required channel first.", show_alert=True)
 
     def show_users_page(chat_id, message_id=None, page=0):
         page_size = 15
@@ -1433,6 +1505,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         audit(message.from_user.id, "stop_all_projects", f"stopped={stopped},failed={failed}")
         bot.reply_to(message, f"■ Stop-all complete\nStopped: {stopped}\nFailed: {failed}")
 
+    bot._aadi_host_started_at = time.monotonic()
     bot._aadi_host_check_membership = member_of_required_channels
     bot._aadi_host_join_keyboard = join_keyboard
 
