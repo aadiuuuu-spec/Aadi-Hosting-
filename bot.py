@@ -273,7 +273,7 @@ def _project_is_running(file_id):
         return False
 
 
-def file_keyboard(file_id, include_back=True):
+def file_keyboard(file_id, include_back=True, back_user_id=None):
     """Render state-aware controls for a single project."""
     kb = types.InlineKeyboardMarkup()
     is_running = _project_is_running(file_id)
@@ -294,7 +294,7 @@ def file_keyboard(file_id, include_back=True):
         kb.row(types.InlineKeyboardButton("📜 View Logs", callback_data=f"logs:{file_id}"))
     kb.row(types.InlineKeyboardButton("✏️ Change Main File", callback_data=f"mainfile:{file_id}"))
     if include_back:
-        kb.row(types.InlineKeyboardButton("🔙 Back to Projects", callback_data="files:back"))
+        kb.row(types.InlineKeyboardButton("🔙 Back to Projects", callback_data=f"files:back:{back_user_id if back_user_id is not None else 'self'}"))
     return kb
 
 
@@ -773,8 +773,14 @@ def rename_project(message):
 @bot.callback_query_handler(func=lambda call: bool(call.data) and (call.data.startswith("project:") or call.data == "files:back"))
 def project_navigation(call):
     user_id = call.from_user.id
-    if call.data == "files:back":
-        text, keyboard = _project_list_content(user_id)
+    if call.data.startswith("files:back:"):
+        target_part = call.data.split(":", 2)[2]
+        target_user_id = user_id if target_part == "self" else int(target_part) if target_part.isdigit() else None
+        is_admin = getattr(bot, "_aadi_host_is_admin", lambda uid: uid == ADMIN_ID)(user_id)
+        if target_user_id is None or (target_user_id != user_id and not is_admin):
+            bot.answer_callback_query(call.id, "Permission denied.", show_alert=True)
+            return
+        text, keyboard = _project_list_content(target_user_id)
         bot.answer_callback_query(call.id)
         try:
             bot.edit_message_text(
@@ -802,14 +808,14 @@ def project_navigation(call):
             _project_detail_text(row),
             call.message.chat.id,
             call.message.message_id,
-            reply_markup=file_keyboard(file_id),
+            reply_markup=file_keyboard(file_id, back_user_id=row["user_id"]),
             disable_web_page_preview=True,
         )
     except Exception as exc:
         if "message is not modified" not in str(exc).lower():
             bot.send_message(
                 call.message.chat.id, _project_detail_text(row),
-                reply_markup=file_keyboard(file_id),
+                reply_markup=file_keyboard(file_id, back_user_id=row["user_id"]),
             )
 
 
