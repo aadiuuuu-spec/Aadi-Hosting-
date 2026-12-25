@@ -957,6 +957,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
 
     def submit_dependency_request(message, project_id, packages):
+        if not is_owner(message.from_user.id) and not member_of_required_channels(message.from_user.id):
+            bot.reply_to(
+                message,
+                "🔐 Join the support group and every required channel before requesting dependencies.",
+                reply_markup=join_keyboard(),
+            )
+            return
         if len(packages) > 20:
             bot.reply_to(message, "Maximum 20 packages per request.")
             return
