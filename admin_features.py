@@ -259,7 +259,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         return kb
 
     def show_subscription_menu(chat_id, message_id=None):
-        body = "💳 <b>Subscription Management</b>\\nSelect an action:"
+        body = "💳 <b>Subscription Management</b>\nSelect an action:"
         if message_id is None:
             bot.send_message(chat_id, body, reply_markup=subscription_menu_keyboard())
         else:
@@ -326,8 +326,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         kb.add(types.InlineKeyboardButton("➕ Add Channel", callback_data="channel:add"))
         kb.add(types.InlineKeyboardButton("↻ Refresh", callback_data="channel:refresh"))
         kb.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data="channel:back"))
-        body = ("📢 <b>Force-join Channels</b>\\n" +
-                (f"🔒 {len(rows)} channel(s) active. Users must join every channel before uploading.\\n\\n" + "\\n".join(lines)
+        body = ("📢 <b>Force-join Channels</b>\n" +
+                (f"🔒 {len(rows)} channel(s) active. Users must join every channel before uploading.\n\n" + "\n".join(lines)
                  if rows else "🔕 No required channels configured. Users can upload without a channel gate."))
         if message_id is None:
             bot.send_message(chat_id, body, reply_markup=kb, disable_web_page_preview=True)
