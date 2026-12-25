@@ -27,6 +27,8 @@ ADMIN_ID = int(os.environ["ADMIN_ID"])
 CHANNEL_URL = "https://t.me/Aadixbots"
 SUPPORT_URL = "https://t.me/Aadixbots"
 OWNER_USERNAME = "@Chocopie_paglu"
+SUPPORT_GROUP_ID = os.getenv("SUPPORT_GROUP_ID", "-1004445995145").strip()
+SUPPORT_GROUP_URL = os.getenv("SUPPORT_GROUP_URL", "https://t.me/Aadixbots").strip()
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
 PROJECT_DATA_DIR = DATA_DIR / "project_data"
@@ -291,8 +293,26 @@ def file_keyboard(file_id):
     return kb
 
 # Register administrative handlers before the catch-all project callback handler.
-register_admin_features(bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboard, UPLOAD_DIR)
+register_admin_features(
+    bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboard, UPLOAD_DIR,
+    support_group_id=SUPPORT_GROUP_ID, support_group_url=SUPPORT_GROUP_URL,
+)
 
+
+def require_membership(message):
+    """Gate hosting actions on the support group and configured force-join channels."""
+    if message.from_user.id == ADMIN_ID:
+        return True
+    checker = getattr(bot, "_aadi_host_check_membership", None)
+    if checker is None or checker(message.from_user.id):
+        return True
+    keyboard_factory = getattr(bot, "_aadi_host_join_keyboard", None)
+    bot.send_message(
+        message.chat.id,
+        "🔐 Join the support group and every required channel, then tap Verify to continue.",
+        reply_markup=keyboard_factory() if keyboard_factory else None,
+    )
+    return False
 
 
 @bot.message_handler(commands=["start"])
@@ -304,6 +324,15 @@ def start(message):
     """
     user = message.from_user
     user_id = user.id
+    if user_id != ADMIN_ID:
+        if getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id) <= 0:
+            bot.reply_to(message, "⛔ Your hosting access is restricted. Contact the owner.")
+            return
+        if getattr(bot, "_aadi_host_is_locked", lambda: False)():
+            bot.reply_to(message, "🔒 Hosting is temporarily locked by the owner.")
+            return
+        if not require_membership(message):
+            return
     with db() as conn:
         conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
     display_name = html.escape(user.first_name or "there")
@@ -335,6 +364,9 @@ def start(message):
             "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
         ).fetchone()[0]
 
+    configured_limit = getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id)
+    limit_label = "Unlimited" if user_id == ADMIN_ID or configured_limit == float("inf") else str(configured_limit)
+
     welcome_text = (
         "╔═════════════════════╗\n"
         "      🚀 <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n"
@@ -344,7 +376,7 @@ def start(message):
         f"🆔 ID: <code>{user_id}</code>\n"
         f"✳️ Username: {username}\n"
         f"🏖️ Rank: {rank}{expiry_info}\n"
-        f"📁 Projects: <b>{project_count} / {MAX_FILES_PER_USER}</b>\n"
+        f"📁 Projects: <b>{project_count} / {limit_label}</b>\n"
         "──────────────────────\n\n"
         "⚡ <b>What can I do for you?</b>\n"
         "› Upload .py / .js scripts or .zip archives\n"
@@ -396,6 +428,8 @@ def help_command(message):
 @bot.message_handler(commands=["files", "checkfiles"])
 def list_files(message):
     user_id = message.from_user.id
+    if not require_membership(message):
+        return
     if user_id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id) <= 0:
         bot.reply_to(message, "⛔ Your hosting access is restricted. Contact the owner.")
         return
@@ -472,10 +506,7 @@ def upload(message):
         return
 
     user_id = message.from_user.id
-    membership_check = getattr(bot, "_aadi_host_check_membership", None)
-    if user_id != ADMIN_ID and membership_check and not membership_check(user_id):
-        bot.reply_to(message, "🔐 Join the required channel(s) before uploading your project.",
-                     reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)())
+    if not require_membership(message):
         return
     if getattr(bot, "_aadi_host_is_locked", lambda: False)() and user_id != ADMIN_ID:
         bot.reply_to(message, "🔒 Hosting is temporarily locked by the owner.")
@@ -767,6 +798,17 @@ def manage_file(call):
     if call.from_user.id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(call.from_user.id) <= 0:
         bot.answer_callback_query(call.id, "Your hosting access is restricted.", show_alert=True)
         return
+    if action in {"start", "restart"} and call.from_user.id != ADMIN_ID:
+        checker = getattr(bot, "_aadi_host_check_membership", None)
+        if checker and not checker(call.from_user.id):
+            bot.answer_callback_query(call.id, "Join the support group and required channels first.", show_alert=True)
+            keyboard_factory = getattr(bot, "_aadi_host_join_keyboard", None)
+            bot.send_message(
+                call.message.chat.id,
+                "🔐 Join the required group and channels, then tap Verify.",
+                reply_markup=keyboard_factory() if keyboard_factory else None,
+            )
+            return
 
     container_name = f"aadi-host-{row['id']}"
     path = Path(row["path"]).resolve()
