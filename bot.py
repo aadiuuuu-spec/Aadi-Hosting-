@@ -438,8 +438,7 @@ def start(message):
 @bot.message_handler(commands=["help"])
 def help_command(message):
     text = (
-        "📖 <b>Aadi X Host — Help & Guide</b>\n"
-        "────────────────────\n"
+
         "📤 <code>/uploadfile</code> — Upload a .py, .js or .zip project\n"
         "📂 <code>/files</code> — View and manage your projects\n"
         "📦 <code>/manualinstall PROJECT_ID [packages]</code> — Request project dependencies\n"
