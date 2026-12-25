@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import telebot
 from telebot import types
+from ui_text import inline_button, keyboard_button, restore_small_caps
 from admin_features import register_admin_features
 from project_workflows import (
     detect_javascript_packages, detect_python_import_packages,
@@ -239,22 +240,22 @@ def owned_file(file_id, user_id):
 def main_menu_keyboard(user_id):
     """Match the reference bot's persistent reply-keyboard layout."""
     kb = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True, is_persistent=True)
-    kb.row(types.KeyboardButton("📢 Updates Channel"))
-    kb.row(types.KeyboardButton("📤 Upload File"), types.KeyboardButton("📂 Check Files"))
-    kb.row(types.KeyboardButton("⚡ Bot Speed"), types.KeyboardButton("📊 Statistics"))
+    kb.row(keyboard_button("📢 Updates Channel"))
+    kb.row(keyboard_button("📤 Upload File"), keyboard_button("📂 Check Files"))
+    kb.row(keyboard_button("⚡ Bot Speed"), keyboard_button("📊 Statistics"))
     if user_id == ADMIN_ID:
         locked = getattr(bot, "_aadi_host_is_locked", lambda: False)()
-        kb.row(types.KeyboardButton("💳 Subscriptions"), types.KeyboardButton("📢 Broadcast"))
+        kb.row(keyboard_button("💳 Subscriptions"), keyboard_button("📢 Broadcast"))
         kb.row(
-            types.KeyboardButton("🔓 Unlock Bot" if locked else "🔒 Lock Bot"),
-            types.KeyboardButton("🟢 Run All Code"),
+            keyboard_button("🔓 Unlock Bot" if locked else "🔒 Lock Bot"),
+            keyboard_button("🟢 Run All Code"),
         )
-        kb.row(types.KeyboardButton("👥 User Management"), types.KeyboardButton("📋 Pending Files"))
-        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("🛠️ Manual Install"))
-        kb.row(types.KeyboardButton("📢 Channel Add"), types.KeyboardButton("👤 My Info"))
+        kb.row(keyboard_button("👥 User Management"), keyboard_button("📋 Pending Files"))
+        kb.row(keyboard_button("👑 Admin Panel"), keyboard_button("🛠️ Manual Install"))
+        kb.row(keyboard_button("📢 Channel Add"), keyboard_button("👤 My Info"))
     else:
-        kb.row(types.KeyboardButton("📦 Manual Install"), types.KeyboardButton("👤 My Info"))
-    kb.row(types.KeyboardButton("📞 Contact Owner"))
+        kb.row(keyboard_button("📦 Manual Install"), keyboard_button("👤 My Info"))
+    kb.row(keyboard_button("📞 Contact Owner"))
     return kb
 
 
@@ -280,22 +281,22 @@ def file_keyboard(file_id, include_back=True, back_user_id=None):
     is_running = _project_is_running(file_id)
     if is_running:
         kb.row(
-            types.InlineKeyboardButton("🔴 Stop", callback_data=f"stop:{file_id}"),
-            types.InlineKeyboardButton("🔄 Restart", callback_data=f"restart:{file_id}"),
+            inline_button("🔴 Stop", callback_data=f"stop:{file_id}"),
+            inline_button("🔄 Restart", callback_data=f"restart:{file_id}"),
         )
         kb.row(
-            types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
-            types.InlineKeyboardButton("📜 Logs", callback_data=f"logs:{file_id}"),
+            inline_button("🗑 Delete", callback_data=f"delete:{file_id}"),
+            inline_button("📜 Logs", callback_data=f"logs:{file_id}"),
         )
     else:
         kb.row(
-            types.InlineKeyboardButton("🟢 Start", callback_data=f"start:{file_id}"),
-            types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
+            inline_button("🟢 Start", callback_data=f"start:{file_id}"),
+            inline_button("🗑 Delete", callback_data=f"delete:{file_id}"),
         )
-        kb.row(types.InlineKeyboardButton("📜 View Logs", callback_data=f"logs:{file_id}"))
-    kb.row(types.InlineKeyboardButton("✏️ Change Main File", callback_data=f"mainfile:{file_id}"))
+        kb.row(inline_button("📜 View Logs", callback_data=f"logs:{file_id}"))
+    kb.row(inline_button("✏️ Change Main File", callback_data=f"mainfile:{file_id}"))
     if include_back:
-        kb.row(types.InlineKeyboardButton("🔙 Back to Projects", callback_data=f"files:back:{back_user_id if back_user_id is not None else 'self'}"))
+        kb.row(inline_button("🔙 Back to Projects", callback_data=f"files:back:{back_user_id if back_user_id is not None else 'self'}"))
     return kb
 
 
@@ -332,7 +333,7 @@ def _project_list_content(user_id):
     for row in rows:
         status_icon = "🟢" if _project_is_running(row["id"]) else "🔴"
         name = row["project_name"] or row["filename"]
-        keyboard.add(types.InlineKeyboardButton(
+        keyboard.add(inline_button(
             f"{status_icon} {name}"[:64],
             callback_data=f"project:{row['id']}",
         ))
@@ -518,10 +519,10 @@ def cleanup_expired_upload_wizards():
     return len(expired)
 
 
-@bot.message_handler(func=lambda message: bool(message.text) and message.text.strip() in {"📤 Upload File", "📂 Check Files", "🆘 Help"})
+@bot.message_handler(func=lambda message: bool(message.text) and restore_small_caps(message.text.strip()) in {"📤 Upload File", "📂 Check Files", "🆘 Help"})
 def main_menu_action(message):
     """Route the core reply-keyboard actions to their canonical handlers."""
-    action = message.text.strip()
+    action = restore_small_caps(message.text.strip())
     if action == "📤 Upload File":
         upload_file_prompt(message)
     elif action == "📂 Check Files":
@@ -727,8 +728,8 @@ def _finish_upload_wizard(message, request_id, project_name, selected, target=No
         conn.execute("DELETE FROM upload_wizards WHERE id=?", (request_id,))
     review = types.InlineKeyboardMarkup()
     review.row(
-        types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{request_id}"),
-        types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{request_id}"),
+        inline_button("✅ Approve", callback_data=f"approval:yes:{request_id}"),
+        inline_button("✖ Reject", callback_data=f"approval:no:{request_id}"),
     )
     bot.send_message(
         ADMIN_ID,
@@ -841,7 +842,7 @@ def main_file_actions(call):
             return
         keyboard = types.InlineKeyboardMarkup(row_width=1)
         for index, candidate in enumerate(candidates[:100]):
-            keyboard.add(types.InlineKeyboardButton(candidate[:60], callback_data=f"mainfile:set:{row['id']}:{index}"))
+            keyboard.add(inline_button(candidate[:60], callback_data=f"mainfile:set:{row['id']}:{index}"))
         bot.answer_callback_query(call.id)
         bot.send_message(call.message.chat.id, f"Choose a new main file for <b>{html.escape(row['project_name'] or row['filename'])}</b>:", reply_markup=keyboard)
         return
