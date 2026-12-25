@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import telebot
 from telebot import types
 from ui_text import inline_button, keyboard_button, restore_small_caps
+from ui_cards import card
 from admin_features import register_admin_features
 from project_workflows import (
     detect_javascript_packages, detect_python_import_packages,
@@ -304,7 +305,7 @@ def _project_detail_text(row, is_running=None):
     if is_running is None:
         is_running = _project_is_running(row["id"])
     status = "🟢 Running" if is_running else "🔴 Stopped"
-    return (
+    return card("Project Details", (
         f"⚙️ <b>Project:</b> {html.escape(row['project_name'] or row['filename'])}\n"
         f"📄 <b>Main File:</b> <code>{html.escape(Path(row['path']).name)}</code> "
         f"(<code>{html.escape(row['language'])}</code>)\n"
@@ -312,7 +313,7 @@ def _project_detail_text(row, is_running=None):
         f"🆔 <b>Project ID:</b> <code>{html.escape(row['id'])}</code>\n"
         f"👤 <b>Owner:</b> <code>{row['user_id']}</code>\n"
         f"📊 <b>Status:</b> {status}"
-    )
+    ))
 
 
 def _project_list_content(user_id):
@@ -324,9 +325,7 @@ def _project_list_content(user_id):
         ).fetchall()
     if not rows:
         return (
-            "📂 <b>Your Projects</b>\n\n"
-            "<i>You have no projects yet.</i>\n\n"
-            "Use 📤 <b>Upload File</b> to add your first script!",
+            card("Your Projects", "<i>You have no projects yet.</i>\n\nUse 📤 <b>Upload File</b> to add your first script!"),
             None,
         )
     keyboard = types.InlineKeyboardMarkup(row_width=1)
@@ -338,10 +337,7 @@ def _project_list_content(user_id):
             callback_data=f"project:{row['id']}",
         ))
     return (
-        f"📂 <b>Your Projects</b>\n"
-        f"──────────────────────\n"
-        f"📁 Total: <b>{len(rows)}</b>\n\n"
-        "<i>Tap a project to open its controls.</i>",
+        card("Your Projects", f"📁 Total: <b>{len(rows)}</b>\n\n<i>Tap a project to open its controls.</i>"),
         keyboard,
     )
 
@@ -412,7 +408,7 @@ def start(message):
 
     display_name = html.escape(user.first_name or "there")
     username = html.escape(f"@{user.username}" if user.username else "Not set")
-    welcome_text = (
+    welcome_text = card("Welcome", (
         "╔═════════════════════╗\n"
         "      🚀 <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n"
         "╚═════════════════════╝\n"
@@ -428,7 +424,7 @@ def start(message):
         "› Run &amp; manage your bots 24/7\n"
         "› Auto-install missing packages\n\n"
         "👇 <b>Tap a button below to get started!</b>"
-    )
+    ))
     bot.send_photo(
         message.chat.id,
         photo=START_IMAGE_URL,
@@ -467,7 +463,7 @@ def help_command(message):
             "<code>/lockbot</code> · <code>/unlockbot</code> · <code>/runallcode</code> · <code>/stopall</code>\n"
             "<code>/channeladd</code> · <code>/channelremove</code> · <code>/channels</code> · <code>/broadcast</code>"
         )
-    bot.reply_to(message, text)
+    bot.reply_to(message, card("Help & Guide", text))
 
 
 @bot.message_handler(commands=["files", "checkfiles"])
@@ -492,7 +488,7 @@ def list_files(message):
 
 @bot.message_handler(commands=["uploadfile"])
 def upload_file_prompt(message):
-    bot.reply_to(message, "📤 Send your .py, .js, or validated .zip project as a Telegram document. Every upload is reviewed by the owner before it can run.")
+    bot.reply_to(message, card("Upload Project", "Send your <code>.py</code>, <code>.js</code>, or validated <code>.zip</code> project as a Telegram document. Every upload is reviewed by the owner before it can run."))
 
 
 def cleanup_expired_upload_wizards():
