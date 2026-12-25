@@ -2,12 +2,19 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from admin_features import parse_decision_callback, register_admin_features
+from admin_features import membership_status_allows_access, parse_decision_callback, register_admin_features, registered_user_count
+import sqlite3
+from types import SimpleNamespace
 
 
 class FakeBot:
     def __init__(self):
         self.callback_filters = []
+        self.memberships = {}
+
+    def get_chat_member(self, chat_id, user_id):
+        status = self.memberships.get((str(chat_id), user_id), "left")
+        return SimpleNamespace(status=status, is_member=False)
 
     def callback_query_handler(self, func):
         self.callback_filters.append(func)
@@ -103,6 +110,55 @@ class AdminDecisionPayloadTests(unittest.TestCase):
         ):
             with self.subTest(data=data, action=action):
                 self.assertIsNone(parse_decision_callback(data, action))
+
+
+class MembershipPolicyTests(unittest.TestCase):
+    def test_registered_user_count_includes_legacy_and_pending_users(self):
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.executescript(
+                "CREATE TABLE user_controls(user_id INTEGER);"
+                "CREATE TABLE files(user_id INTEGER);"
+                "CREATE TABLE pending_uploads(user_id INTEGER);"
+                "INSERT INTO user_controls VALUES (1),(2);"
+                "INSERT INTO files VALUES (2),(3);"
+                "INSERT INTO pending_uploads VALUES (4);"
+            )
+            self.assertEqual(registered_user_count(conn), 4)
+        finally:
+            conn.close()
+
+    def test_telegram_membership_states(self):
+        for status in ("creator", "administrator", "member"):
+            with self.subTest(status=status):
+                self.assertTrue(membership_status_allows_access(status))
+        self.assertTrue(membership_status_allows_access("restricted", is_member=True))
+        self.assertFalse(membership_status_allows_access("restricted", is_member=False))
+        self.assertFalse(membership_status_allows_access("left"))
+        self.assertFalse(membership_status_allows_access("kicked"))
+
+    def test_support_group_gate_and_owner_exemption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot = FakeBot()
+            register_admin_features(
+                bot,
+                str(Path(tmp) / "hosting.db"),
+                admin_id=12345,
+                default_limit=5,
+                file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+                support_group_id="-100support",
+                support_group_url="https://t.me/support",
+            )
+            check = bot._aadi_host_check_membership
+            self.assertTrue(check(12345))
+            self.assertEqual(bot._aadi_host_user_limit(12345), float("inf"))
+            self.assertEqual(bot._aadi_host_user_limit(67890), 5)
+            self.assertFalse(check(67890))
+            bot.memberships[("-100support", 67890)] = "member"
+            self.assertTrue(check(67890))
+            bot.memberships[("-100support", 67890)] = "left"
+            self.assertFalse(check(67890))
 
 
 if __name__ == "__main__":

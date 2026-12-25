@@ -13,6 +13,23 @@ from contextlib import contextmanager
 from telebot import types
 
 
+def membership_status_allows_access(status, is_member=False):
+    """Telegram member states that satisfy a required-channel membership gate."""
+    return status in {"creator", "administrator", "member"} or (status == "restricted" and bool(is_member))
+
+
+def registered_user_count(conn):
+    """Count every known user, including legacy projects and pending uploads."""
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT user_id) FROM ("
+        "SELECT user_id FROM user_controls "
+        "UNION SELECT user_id FROM files "
+        "UNION SELECT user_id FROM pending_uploads"
+        ")"
+    ).fetchone()
+    return int(row[0] or 0)
+
+
 def parse_decision_callback(data, expected_action):
     """Validate owner decision callback payloads before touching stored requests."""
     if not isinstance(data, str):
@@ -28,7 +45,10 @@ def parse_decision_callback(data, expected_action):
     return parts[1], parts[2]
 
 
-def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard, upload_dir):
+def register_admin_features(
+    bot, db_path, admin_id, default_limit, file_keyboard, upload_dir,
+    support_group_id=None, support_group_url=None,
+):
     @contextmanager
     def connect():
         conn = sqlite3.connect(db_path, timeout=15)
@@ -98,6 +118,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         return bool(row and row["value"] == "1")
 
     def user_limit(uid):
+        if is_owner(uid):
+            return float("inf")
         from datetime import datetime, timezone
         with connect() as conn:
             row = conn.execute("SELECT file_limit,banned FROM user_controls WHERE user_id=?", (uid,)).fetchone()
@@ -123,13 +145,17 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             return False
         return True
 
+    def display_user_limit(uid):
+        value = user_limit(uid)
+        return "Unlimited" if value == float("inf") else str(value)
+
     @bot.message_handler(commands=["status", "ping"])
     def status(message):
         if message.text and message.text.split()[0].split("@")[0] == "/ping":
             bot.reply_to(message, "🏓 Pong! Aadi X Host is online.")
             return
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            users = registered_user_count(conn)
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
         bot.reply_to(message, f"🟢 <b>Bot online</b>\n👥 Users: {users}\n📁 Approved projects: {projects}\n🕓 Pending approvals: {pending}\n🔒 Locked: {'Yes' if locked() else 'No'}")
@@ -159,7 +185,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             "👤 <b>ᴍʏ ᴀᴄᴄᴏᴜɴᴛ</b>\n"
             "────────────────────\n"
             f"🆔 ɪᴅ: <code>{uid}</code>\n"
-            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{count}/{user_limit(uid)}</b>\n"
+            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{count}/{display_user_limit(uid)}</b>\n"
             f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\n"
             f"💳 ᴘʟᴀɴ: <b>{html.escape(sub['expires_at']) if sub else 'Free'}</b>\n"
             "╰────────────────────"
@@ -168,7 +194,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     @bot.message_handler(commands=["statistics"])
     def statistics(message):
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            users = registered_user_count(conn)
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
@@ -224,7 +250,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not owner_only(message):
             return
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(DISTINCT user_id) FROM files").fetchone()[0]
+            users = registered_user_count(conn)
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
@@ -438,7 +464,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                          types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
                                                     callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
             keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
-            limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
+            limit = user["file_limit"] if user["file_limit"] is not None else display_user_limit(uid)
             bot.answer_callback_query(call.id)
             bot.edit_message_text(
                 f"👤 <b>User profile</b>\nID: <code>{uid}</code>\n"
@@ -496,7 +522,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                              types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
                                                         callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
                 keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
-                limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
+                limit = user["file_limit"] if user["file_limit"] is not None else display_user_limit(uid)
                 bot.edit_message_text(
                     f"👤 <b>User profile</b>\nID: <code>{uid}</code>\nStatus: {'Banned' if user['banned'] else 'Active'}\n"
                     f"Projects: <b>{projects_count}/{limit}</b>\nPending uploads: <b>{pending_count}</b>",
@@ -941,7 +967,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         with connect() as conn:
             row = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
         if not row:
-            bot.reply_to(message, f"🆓 Free plan · project limit {user_limit(uid)}.")
+            bot.reply_to(message, f"🆓 Free plan · project limit {display_user_limit(uid)}.")
             return
         from datetime import datetime, timezone
         try:
@@ -951,7 +977,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             active = expiry > datetime.now(timezone.utc)
         except ValueError:
             active = False
-        bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
+        bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {display_user_limit(uid)}")
 
 
     def submit_dependency_request(message, project_id, packages):
@@ -1023,6 +1049,9 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     @bot.message_handler(commands=["manualinstall", "install"])
     def manual_install_request(message):
+        if not member_of_required_channels(message.from_user.id):
+            bot.reply_to(message, "Join the support group and required channels first.", reply_markup=join_keyboard())
+            return
         parts = (message.text or "").split()
         if len(parts) < 2:
             bot.reply_to(message, "Usage: /manualinstall PROJECT_ID [package1 package2 ...]\nUse /files to select a project. Leave packages blank to use its requirements.txt, pyproject.toml, or package.json.")
@@ -1031,6 +1060,9 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() == "📦 Manual Install")
     def manual_install_menu(message):
+        if not member_of_required_channels(message.from_user.id):
+            bot.reply_to(message, "Join the support group and required channels first.", reply_markup=join_keyboard())
+            return
         admin_view = is_admin(message.from_user.id)
         with connect() as conn:
             if admin_view:
@@ -1057,6 +1089,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data.startswith("manualproject:"))
     def manual_project_selected(call):
+        if not member_of_required_channels(call.from_user.id):
+            bot.answer_callback_query(call.id, "Join the support group and required channels first.", show_alert=True)
+            bot.send_message(call.message.chat.id, "🔐 Join the required group and channels, then tap Verify.", reply_markup=join_keyboard())
+            return
         project_id = call.data.split(":", 1)[1]
         with connect() as conn:
             project = conn.execute("SELECT * FROM files WHERE id=?", (project_id,)).fetchone()
@@ -1117,13 +1153,23 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         bot.reply_to(message, f"Subscription expiry: <code>{html.escape(row['expires_at'])}</code>")
 
 
+    support_group_id = str(support_group_id or "").strip()
+    support_group_url = str(support_group_url or "").strip()
+
     def member_of_required_channels(uid):
+        if is_owner(uid):
+            return True
+        required = []
+        if support_group_id:
+            required.append(support_group_id)
         with connect() as conn:
-            channels = conn.execute("SELECT channel FROM force_join_channels").fetchall()
-        for item in channels:
+            required.extend(str(row["channel"]) for row in conn.execute("SELECT channel FROM force_join_channels").fetchall())
+        for channel in required:
             try:
-                status = bot.get_chat_member(item["channel"], uid).status
-                if status not in ("creator", "administrator", "member"):
+                member = bot.get_chat_member(channel, uid)
+                if not membership_status_allows_access(
+                    getattr(member, "status", None), getattr(member, "is_member", False)
+                ):
                     return False
             except Exception:
                 return False
@@ -1131,11 +1177,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     def join_keyboard():
         kb = types.InlineKeyboardMarkup()
+        if support_group_id and support_group_url:
+            kb.add(types.InlineKeyboardButton("💬 Join Support Group", url=support_group_url))
         with connect() as conn:
             channels = conn.execute("SELECT channel,invite_link FROM force_join_channels").fetchall()
         for item in channels:
             kb.add(types.InlineKeyboardButton("📢 Join channel", url=item["invite_link"]))
-        kb.add(types.InlineKeyboardButton("🔄 I have joined", callback_data="join:check"))
+        kb.add(types.InlineKeyboardButton("🔄 I have joined — Verify", callback_data="join:check"))
         return kb
 
     def add_channel_from_text(message, raw):
@@ -1283,7 +1331,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 projects = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
                 pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
             status = "🚫" if row["banned"] else "🟢"
-            limit = row["file_limit"] if row["file_limit"] is not None else user_limit(uid)
+            limit = row["file_limit"] if row["file_limit"] is not None else display_user_limit(uid)
             keyboard.add(types.InlineKeyboardButton(
                 f"{status} {uid} · 📁 {projects}/{limit} · ⏳ {pending}",
                 callback_data=f"userpanel:{uid}",
