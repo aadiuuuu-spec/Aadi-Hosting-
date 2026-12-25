@@ -18,6 +18,18 @@ def membership_status_allows_access(status, is_member=False):
     return status in {"creator", "administrator", "member"} or (status == "restricted" and bool(is_member))
 
 
+def registered_user_count(conn):
+    """Count every known user, including legacy projects and pending uploads."""
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT user_id) FROM ("
+        "SELECT user_id FROM user_controls "
+        "UNION SELECT user_id FROM files "
+        "UNION SELECT user_id FROM pending_uploads"
+        ")"
+    ).fetchone()
+    return int(row[0] or 0)
+
+
 def parse_decision_callback(data, expected_action):
     """Validate owner decision callback payloads before touching stored requests."""
     if not isinstance(data, str):
@@ -143,7 +155,7 @@ def register_admin_features(
             bot.reply_to(message, "🏓 Pong! Aadi X Host is online.")
             return
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
+            users = registered_user_count(conn)
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
         bot.reply_to(message, f"🟢 <b>Bot online</b>\n👥 Users: {users}\n📁 Approved projects: {projects}\n🕓 Pending approvals: {pending}\n🔒 Locked: {'Yes' if locked() else 'No'}")
@@ -182,7 +194,7 @@ def register_admin_features(
     @bot.message_handler(commands=["statistics"])
     def statistics(message):
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
+            users = registered_user_count(conn)
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
@@ -238,7 +250,7 @@ def register_admin_features(
         if not owner_only(message):
             return
         with connect() as conn:
-            users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
+            users = registered_user_count(conn)
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
