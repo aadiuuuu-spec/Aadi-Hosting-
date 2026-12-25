@@ -409,21 +409,15 @@ def start(message):
     display_name = html.escape(user.first_name or "there")
     username = html.escape(f"@{user.username}" if user.username else "Not set")
     welcome_text = card("Welcome", (
-        "╔═════════════════════╗\n"
-        "      🚀 <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n"
-        "╚═════════════════════╝\n"
-        f"👋 Hey <b>{display_name}</b>, welcome back!\n\n"
-        "──────────────────────\n"
-        f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
-        f"✳️ <b>Username:</b> <code>{username}</code>\n"
-        f"🏖️ <b>Rank:</b> {rank}{expiry_info}\n"
-        f"📁 <b>Projects:</b> <code>{project_count}</code> / <code>{quota_label}</code>\n"
-        "──────────────────────\n\n"
-        "⚡ <b>What can I do for you?</b>\n"
-        "› Upload .py / .js scripts or .zip archives\n"
-        "› Run &amp; manage your bots 24/7\n"
-        "› Auto-install missing packages\n\n"
-        "👇 <b>Tap a button below to get started!</b>"
+        "🚀 <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n"
+        f"👋 Welcome back, <b>{display_name}</b>!\n\n"
+        f"🆔 <b>ID</b>  <code>{user_id}</code>\n"
+        f"✳️ <b>Username</b>  <code>{username}</code>\n"
+        f"🏅 <b>Plan</b>  {rank}{expiry_info}\n"
+        f"📁 <b>Projects</b>  <code>{project_count}</code> / <code>{quota_label}</code>\n\n"
+        "⚡ <b>HOST • MANAGE • AUTOMATE</b>\n"
+        "Upload Python / JavaScript projects, manage files, and install packages.\n\n"
+        "<i>Select an option from your menu below.</i>"
     ))
     bot.send_photo(
         message.chat.id,
