@@ -832,15 +832,38 @@ def manage_file(call):
                 call.message.chat.id,
                 progress.message_id,
             )
+            try:
+                bot.edit_message_reply_markup(
+                    call.message.chat.id, call.message.message_id,
+                    reply_markup=file_keyboard(file_id),
+                )
+            except Exception:
+                pass
         elif action == "stop":
             result = run_docker(["rm", "-f", container_name])
             if result.returncode not in (0, 1):
                 raise RuntimeError(result.stderr[-500:])
+            with db() as conn:
+                conn.execute("UPDATE files SET container_id=NULL WHERE id=?", (file_id,))
             bot.send_message(call.message.chat.id, "■ Container stopped.")
+            try:
+                bot.edit_message_reply_markup(
+                    call.message.chat.id, call.message.message_id,
+                    reply_markup=file_keyboard(file_id),
+                )
+            except Exception:
+                pass
         elif action == "logs":
             result = run_docker(["logs", "--tail", "25", container_name])
             output = (result.stdout + result.stderr).strip() or "No logs available."
             bot.send_message(call.message.chat.id, f"<pre>{html.escape(output[-3500:])}</pre>")
+            try:
+                bot.edit_message_reply_markup(
+                    call.message.chat.id, call.message.message_id,
+                    reply_markup=file_keyboard(file_id),
+                )
+            except Exception:
+                pass
         elif action == "delete":
             run_docker(["rm", "-f", container_name])
             with db() as conn:
@@ -853,6 +876,10 @@ def manage_file(call):
             shutil.rmtree(DATA_DIR / "dependencies" / file_id, ignore_errors=True)
             shutil.rmtree(PROJECT_DATA_DIR / file_id, ignore_errors=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
+            try:
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+            except Exception:
+                pass
         else:
             bot.send_message(call.message.chat.id, "Unknown action.")
     except Exception as exc:
