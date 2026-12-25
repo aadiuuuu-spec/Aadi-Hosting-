@@ -261,17 +261,33 @@ bot._aadi_host_main_menu_keyboard = main_menu_keyboard
 
 
 def file_keyboard(file_id):
+    """Render only the controls that make sense for the container's current state."""
     kb = types.InlineKeyboardMarkup()
-    kb.row(
-        types.InlineKeyboardButton("▶ Start", callback_data=f"start:{file_id}"),
-        types.InlineKeyboardButton("■ Stop", callback_data=f"stop:{file_id}"),
-    )
-    kb.row(
-        types.InlineKeyboardButton("↻ Restart", callback_data=f"restart:{file_id}"),
-        types.InlineKeyboardButton("📄 Logs", callback_data=f"logs:{file_id}"),
-    )
-    kb.row(types.InlineKeyboardButton("⚙ Main file", callback_data=f"mainfile:{file_id}"))
-    kb.add(types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"))
+    try:
+        state = run_docker(
+            ["inspect", "-f", "{{.State.Running}}", f"aadi-host-{file_id}"],
+            timeout=5,
+        )
+        is_running = state.returncode == 0 and state.stdout.strip().lower() == "true"
+    except Exception:
+        is_running = False
+
+    if is_running:
+        kb.row(
+            types.InlineKeyboardButton("🔴 Stop", callback_data=f"stop:{file_id}"),
+            types.InlineKeyboardButton("🔄 Restart", callback_data=f"restart:{file_id}"),
+        )
+        kb.row(
+            types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
+            types.InlineKeyboardButton("📜 Logs", callback_data=f"logs:{file_id}"),
+        )
+    else:
+        kb.row(
+            types.InlineKeyboardButton("🟢 Start", callback_data=f"start:{file_id}"),
+            types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
+        )
+        kb.row(types.InlineKeyboardButton("📜 View Logs", callback_data=f"logs:{file_id}"))
+    kb.row(types.InlineKeyboardButton("✏️ Change Main File", callback_data=f"mainfile:{file_id}"))
     return kb
 
 # Register administrative handlers before the catch-all project callback handler.
@@ -795,7 +811,7 @@ def manage_file(call):
             persistent_data = project_data_dir(file_id)
             mount_args += ["-v", f"{persistent_data}:/data:rw"]
             args = [
-                "run", "-d", "--name", container_name,
+                "run", "-d", "--name", container_name, "--restart", "unless-stopped",
                 "--network", HOSTING_NETWORK,
                 "--memory", "192m", "--memory-swap", "192m",
                 "--cpus", "0.50", "--pids-limit", "48",
