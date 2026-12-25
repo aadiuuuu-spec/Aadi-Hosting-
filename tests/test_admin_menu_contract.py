@@ -80,13 +80,27 @@ class AdminMenuContractTests(unittest.TestCase):
         self.assertIn("administrator", add_text)
 
     def test_project_controls_follow_container_state_and_keep_restart_policy(self):
+        state_check = ast.unparse(find_function(self.bot_tree, "_project_is_running"))
         keyboard = ast.unparse(find_function(self.bot_tree, "file_keyboard"))
-        self.assertIn("State.Running", keyboard)
+        self.assertIn("State.Running", state_check)
+        self.assertIn("_project_is_running", keyboard)
         self.assertIn("if is_running", keyboard)
         self.assertIn("start:", keyboard)
         self.assertIn("stop:", keyboard)
         self.assertEqual(self.bot_source.count('"--restart", "unless-stopped"'), 1)
         self.assertIn('"--restart", "unless-stopped"', self.admin_source)
+
+
+    def test_reference_project_ui_has_list_detail_and_back_navigation(self):
+        list_content = ast.unparse(find_function(self.bot_tree, "_project_list_content"))
+        detail = ast.unparse(find_function(self.bot_tree, "_project_detail_text"))
+        navigation = ast.unparse(find_function(self.bot_tree, "project_navigation"))
+        self.assertIn("project:", list_content)
+        self.assertIn("Tap a project", list_content)
+        self.assertIn("Main File", detail)
+        self.assertIn("Status", detail)
+        self.assertIn("files:back", navigation)
+        self.assertIn("file_keyboard", navigation)
 
     def test_admin_manual_install_menu_can_select_any_users_project(self):
         menu = ast.unparse(find_function(self.admin_tree, "manual_install_menu"))
