@@ -2,12 +2,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from admin_features import parse_decision_callback, register_admin_features
+from admin_features import membership_status_allows_access, parse_decision_callback, register_admin_features
+from types import SimpleNamespace
 
 
 class FakeBot:
     def __init__(self):
         self.callback_filters = []
+        self.memberships = {}
+
+    def get_chat_member(self, chat_id, user_id):
+        status = self.memberships.get((str(chat_id), user_id), "left")
+        return SimpleNamespace(status=status, is_member=False)
 
     def callback_query_handler(self, func):
         self.callback_filters.append(func)
@@ -107,3 +113,35 @@ class AdminDecisionPayloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MembershipPolicyTests(unittest.TestCase):
+    def test_telegram_membership_states(self):
+        for status in ("creator", "administrator", "member"):
+            with self.subTest(status=status):
+                self.assertTrue(membership_status_allows_access(status))
+        self.assertTrue(membership_status_allows_access("restricted", is_member=True))
+        self.assertFalse(membership_status_allows_access("restricted", is_member=False))
+        self.assertFalse(membership_status_allows_access("left"))
+        self.assertFalse(membership_status_allows_access("kicked"))
+
+    def test_support_group_gate_and_owner_exemption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot = FakeBot()
+            register_admin_features(
+                bot,
+                str(Path(tmp) / "hosting.db"),
+                admin_id=12345,
+                default_limit=5,
+                file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+                support_group_id="-100support",
+                support_group_url="https://t.me/support",
+            )
+            check = bot._aadi_host_check_membership
+            self.assertTrue(check(12345))
+            self.assertFalse(check(67890))
+            bot.memberships[("-100support", 67890)] = "member"
+            self.assertTrue(check(67890))
+            bot.memberships[("-100support", 67890)] = "left"
+            self.assertFalse(check(67890))
