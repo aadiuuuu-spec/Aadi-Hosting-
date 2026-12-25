@@ -1092,6 +1092,9 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         return kb
 
     def add_channel_from_text(message, raw):
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return
         parts = (raw or "").split()
         if len(parts) not in (1, 2):
             bot.reply_to(message, "Send: @channel [invite_link]")
@@ -1099,6 +1102,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         channel = parts[0]
         try:
             chat = bot.get_chat(channel)
+            bot_member = bot.get_chat_member(chat.id, bot.get_me().id)
+            if bot_member.status not in ("administrator", "creator"):
+                bot.reply_to(message, "⛔ Make the bot an administrator in that channel before adding it.")
+                return
             invite = parts[1] if len(parts) == 2 else (f"https://t.me/{channel.lstrip('@')}" if channel.startswith("@") else "")
             if not invite:
                 bot.reply_to(message, "Private channels require an invite link.")
@@ -1111,6 +1118,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             bot.reply_to(message, f"Could not add channel: <code>{html.escape(str(exc)[:200])}</code>")
 
     def process_channel_add_prompt(message):
+        # Next-step handlers can receive messages from any group member; re-check
+        # authorization here instead of trusting the user who opened the prompt.
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return
         if (message.text or "").strip().lower() == "/cancel":
             bot.reply_to(message, "Channel setup cancelled.")
             return
