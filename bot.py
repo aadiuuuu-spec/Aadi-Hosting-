@@ -304,6 +304,14 @@ def start(message):
     """
     user = message.from_user
     user_id = user.id
+    membership_check = getattr(bot, "_aadi_host_check_membership", None)
+    if membership_check and not membership_check(user_id):
+        bot.send_message(
+            message.chat.id,
+            "🔐 Join the support group and every required channel to use Aadi X Host.",
+            reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
+        )
+        return
     with db() as conn:
         conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
     display_name = html.escape(user.first_name or "there")
