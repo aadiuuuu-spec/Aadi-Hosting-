@@ -1031,19 +1031,26 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() == "📦 Manual Install")
     def manual_install_menu(message):
+        admin_view = is_admin(message.from_user.id)
         with connect() as conn:
-            rows = conn.execute(
-                "SELECT id,project_name,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC",
-                (message.from_user.id,),
-            ).fetchall()
+            if admin_view:
+                rows = conn.execute(
+                    "SELECT id,user_id,project_name,filename,language FROM files ORDER BY created_at DESC LIMIT 100"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id,user_id,project_name,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC",
+                    (message.from_user.id,),
+                ).fetchall()
         if not rows:
             bot.reply_to(message, "Upload and get approval for a project before installing dependencies.")
             return
         keyboard = types.InlineKeyboardMarkup(row_width=1)
         for row in rows:
             label = row["project_name"] or row["filename"]
+            owner_suffix = f" · {row['user_id']}" if admin_view and row["user_id"] != message.from_user.id else ""
             keyboard.add(types.InlineKeyboardButton(
-                f"{label} · {row['language']}",
+                f"{label} · {row['language']}{owner_suffix}"[:64],
                 callback_data=f"manualproject:{row['id']}",
             ))
         bot.send_message(message.chat.id, "Choose the project to install dependencies for:", reply_markup=keyboard)
