@@ -26,6 +26,7 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
 CHANNEL_URL = "https://t.me/Aadixbots"
 SUPPORT_URL = "https://t.me/Aadixbots"
+START_IMAGE_URL = "https://raw.githubusercontent.com/aadiuuuu-spec/Aadi-Hosting-/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg"
 OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
@@ -427,11 +428,11 @@ def start(message):
         "› Auto-install missing packages\n\n"
         "👇 <b>Tap a button below to get started!</b>"
     )
-    bot.send_message(
+    bot.send_photo(
         message.chat.id,
-        welcome_text,
+        photo=START_IMAGE_URL,
+        caption=welcome_text,
         reply_markup=main_menu_keyboard(user_id),
-        disable_web_page_preview=True,
     )
 
 

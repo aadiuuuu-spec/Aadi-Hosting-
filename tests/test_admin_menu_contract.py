@@ -148,5 +148,17 @@ class AdminMenuContractTests(unittest.TestCase):
         self.assertIn("register_next_step_handler", ast.unparse(find_function(self.admin_tree, "broadcast_menu")))
 
 
+    def test_start_sends_uploaded_artwork_without_removing_reply_menu(self):
+        start = ast.unparse(find_function(self.bot_tree, "start"))
+        self.assertIn("bot.send_photo", start)
+        self.assertIn("START_IMAGE_URL", start)
+        self.assertIn("caption=welcome_text", start)
+        self.assertIn("reply_markup=main_menu_keyboard(user_id)", start)
+        self.assertIn("START_IMAGE_URL = \"https://raw.githubusercontent.com/aadiuuuu-spec/Aadi-Hosting-/main/0279df19-df34-4a12-a95c-a1402be44ec6.jpeg\"", self.bot_source)
+        menu = ast.unparse(find_function(self.bot_tree, "main_menu_keyboard"))
+        for label in ("📤 Upload File", "📂 Check Files", "👑 Admin Panel", "💳 Subscriptions", "📢 Broadcast"):
+            self.assertIn(label, menu)
+
+
 if __name__ == "__main__":
     unittest.main()
