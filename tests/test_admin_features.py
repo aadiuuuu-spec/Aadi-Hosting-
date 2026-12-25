@@ -81,6 +81,45 @@ class AdminCallbackRoutingTests(unittest.TestCase):
                     self.assertTrue(is_routed(data))
 
 
+class MembershipGateTests(unittest.TestCase):
+    def test_support_group_and_configured_channels_are_both_required(self):
+        import os
+        from unittest.mock import patch
+
+        class MemberBot(FakeBot):
+            def __init__(self, statuses):
+                super().__init__()
+                self.statuses = statuses
+            def get_chat_member(self, channel, user_id):
+                status = self.statuses.get(str(channel), "left")
+                if isinstance(status, Exception):
+                    raise status
+                return type("Member", (), {"status": status, "is_member": status == "restricted"})()
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ,
+            {"SUPPORT_GROUP_ID": "-1004445995145", "SUPPORT_GROUP_URL": "https://t.me/Aadixbots"},
+        ):
+            bot = MemberBot({"-1004445995145": "member"})
+            register_admin_features(
+                bot, str(Path(tmp) / "hosting.db"), admin_id=12345,
+                default_limit=5, file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+            )
+            self.assertTrue(bot._aadi_host_check_membership(77))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"SUPPORT_GROUP_ID": "-1004445995145"},
+        ):
+            bot = MemberBot({"-1004445995145": "left"})
+            register_admin_features(
+                bot, str(Path(tmp) / "hosting.db"), admin_id=12345,
+                default_limit=5, file_keyboard=lambda _project_id: None,
+                upload_dir=Path(tmp) / "uploads",
+            )
+            self.assertFalse(bot._aadi_host_check_membership(77))
+
+
 class AdminDecisionPayloadTests(unittest.TestCase):
     def test_accepts_only_expected_yes_no_actions_with_opaque_ids(self):
         self.assertEqual(
