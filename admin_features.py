@@ -1484,7 +1484,6 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         actions = {
             "⚡ Bot Speed": botspeed,
             "📊 Statistics": statistics,
-            "📦 Manual Install": manual_install_request,
             "👤 My Info": myinfo,
             "📢 Updates Channel": updates,
             "📞 Contact Owner": contact,
