@@ -373,12 +373,6 @@ def start(message):
         approved_count = conn.execute(
             "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
         ).fetchone()[0]
-        pending_count = conn.execute(
-            "SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)
-        ).fetchone()[0]
-        wizard_count = conn.execute(
-            "SELECT COUNT(*) FROM upload_wizards WHERE user_id=?", (user_id,)
-        ).fetchone()[0]
         subscription = conn.execute(
             "SELECT expires_at FROM subscriptions WHERE user_id=?", (user_id,)
         ).fetchone()
@@ -962,9 +956,12 @@ def manage_file(call):
                 progress.message_id,
             )
             try:
-                bot.edit_message_reply_markup(
-                    call.message.chat.id, call.message.message_id,
+                bot.edit_message_text(
+                    _project_detail_text(row, is_running=True),
+                    call.message.chat.id,
+                    call.message.message_id,
                     reply_markup=file_keyboard(file_id),
+                    disable_web_page_preview=True,
                 )
             except Exception:
                 pass
@@ -976,9 +973,12 @@ def manage_file(call):
                 conn.execute("UPDATE files SET container_id=NULL WHERE id=?", (file_id,))
             bot.send_message(call.message.chat.id, "■ Container stopped.")
             try:
-                bot.edit_message_reply_markup(
-                    call.message.chat.id, call.message.message_id,
+                bot.edit_message_text(
+                    _project_detail_text(row, is_running=False),
+                    call.message.chat.id,
+                    call.message.message_id,
                     reply_markup=file_keyboard(file_id),
+                    disable_web_page_preview=True,
                 )
             except Exception:
                 pass
