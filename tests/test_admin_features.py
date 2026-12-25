@@ -111,10 +111,6 @@ class AdminDecisionPayloadTests(unittest.TestCase):
                 self.assertIsNone(parse_decision_callback(data, action))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MembershipPolicyTests(unittest.TestCase):
     def test_telegram_membership_states(self):
         for status in ("creator", "administrator", "member"):
@@ -140,8 +136,14 @@ class MembershipPolicyTests(unittest.TestCase):
             )
             check = bot._aadi_host_check_membership
             self.assertTrue(check(12345))
+            self.assertEqual(bot._aadi_host_user_limit(12345), float("inf"))
+            self.assertEqual(bot._aadi_host_user_limit(67890), 5)
             self.assertFalse(check(67890))
             bot.memberships[("-100support", 67890)] = "member"
             self.assertTrue(check(67890))
             bot.memberships[("-100support", 67890)] = "left"
             self.assertFalse(check(67890))
+
+
+if __name__ == "__main__":
+    unittest.main()
