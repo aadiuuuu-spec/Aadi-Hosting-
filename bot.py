@@ -288,6 +288,25 @@ def start(message):
     username = f"@{html.escape(user.username)}" if user.username else "Not set"
     mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
     rank = "👑 Owner" if user_id == ADMIN_ID else ("🛡️ Admin" if getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id) else "🆓 Free User")
+    expiry_info = ""
+    if user_id != ADMIN_ID and rank == "🆓 Free User":
+        from datetime import datetime, timezone
+        with db() as conn:
+            subscription = conn.execute(
+                "SELECT expires_at FROM subscriptions WHERE user_id=?", (user_id,)
+            ).fetchone()
+        if subscription:
+            try:
+                expiry = datetime.fromisoformat(subscription["expires_at"])
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                now = datetime.now(timezone.utc)
+                if expiry > now:
+                    rank = "💎 Premium"
+                    days_left = max(1, (expiry - now).days)
+                    expiry_info = f"\\n⏳ Subscription: <b>{days_left} days left</b>"
+            except (TypeError, ValueError):
+                pass
 
     with db() as conn:
         project_count = conn.execute(
@@ -302,7 +321,7 @@ def start(message):
         "──────────────────────\n"
         f"🆔 ID: <code>{user_id}</code>\n"
         f"✳️ Username: {username}\n"
-        f"🏖️ Rank: {rank}\n"
+        f"🏖️ Rank: {rank}{expiry_info}\n"
         f"📁 Projects: <b>{project_count} / {MAX_FILES_PER_USER}</b>\n"
         "──────────────────────\n\n"
         "⚡ <b>What can I do for you?</b>\n"
