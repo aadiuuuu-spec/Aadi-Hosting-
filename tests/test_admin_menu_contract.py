@@ -160,5 +160,31 @@ class AdminMenuContractTests(unittest.TestCase):
             self.assertIn(label, menu)
 
 
+    def test_owner_admin_panel_actions_are_wired_and_protect_primary_owner(self):
+        keyboard = find_function(self.admin_tree, "admin_panel_keyboard")
+        callback_values = {
+            keyword.value.value
+            for node in ast.walk(keyboard)
+            if isinstance(node, ast.Call)
+            for keyword in node.keywords
+            if keyword.arg == "callback_data"
+            and isinstance(keyword.value, ast.Constant)
+        }
+        self.assertEqual(
+            callback_values,
+            {"adm:add_admin", "adm:remove_admin", "adm:list_admins", "adm:back"},
+        )
+        process = ast.unparse(find_function(self.admin_tree, "process_admin_id_prompt"))
+        callbacks = ast.unparse(find_function(self.admin_tree, "admin_callbacks"))
+        panel = ast.unparse(find_function(self.admin_tree, "admin_panel"))
+        self.assertIn("is_owner", process)
+        self.assertIn("target_id == admin_id", process)
+        self.assertIn("user_id<>?", process)
+        for action in ("adm:add_admin", "adm:remove_admin", "adm:list_admins", "adm:back"):
+            self.assertIn(action, callbacks)
+        self.assertIn("owner_only", panel)
+        self.assertIn("SELECT COUNT(*) FROM admins", panel)
+
+
 if __name__ == "__main__":
     unittest.main()
