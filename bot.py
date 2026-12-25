@@ -243,7 +243,7 @@ def main_menu_keyboard(user_id):
             types.KeyboardButton("🟢 Run All Code"),
         )
         kb.row(types.KeyboardButton("👥 User Management"), types.KeyboardButton("📋 Pending Files"))
-        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("📦 Manual Install"))
+        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("🛠️ Manual Install"))
         kb.row(types.KeyboardButton("📢 Channel Add"), types.KeyboardButton("👤 My Info"))
     else:
         kb.row(types.KeyboardButton("📦 Manual Install"), types.KeyboardButton("👤 My Info"))
