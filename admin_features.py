@@ -274,8 +274,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
             admins = conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
         body = (
-            "👑 <b>Admin Panel</b>\n"
-            "────────────────────\n"
+
             f"👥 Users: <b>{users}</b>\n"
             f"📁 Projects: <b>{projects}</b>\n"
             f"🕓 Pending approvals: <b>{pending}</b>\n"
