@@ -770,7 +770,7 @@ def rename_project(message):
     bot.reply_to(message, f"Project renamed to <b>{html.escape(name)}</b>.")
 
 
-@bot.callback_query_handler(func=lambda call: bool(call.data) and (call.data.startswith("project:") or call.data == "files:back"))
+@bot.callback_query_handler(func=lambda call: bool(call.data) and (call.data.startswith("project:") or call.data.startswith("files:back:")))
 def project_navigation(call):
     user_id = call.from_user.id
     if call.data.startswith("files:back:"):
