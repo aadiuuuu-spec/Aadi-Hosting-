@@ -836,7 +836,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             types.InlineKeyboardButton("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
             types.InlineKeyboardButton("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
         )
-        bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\\nThis will copy the message you just sent to every known user.", reply_markup=kb)
+        bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\nThis will copy the message you just sent to every known user.", reply_markup=kb)
 
     def broadcast_menu(message):
         if not owner_only(message):
