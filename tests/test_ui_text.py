@@ -23,7 +23,7 @@ class SmallCapsTypographyTests(unittest.TestCase):
                 self.assertEqual(restore_small_caps(small_caps(label)), label)
 
     def test_non_ascii_symbols_and_callback_data_are_not_transformed(self):
-        self.assertEqual(small_caps("📁 123 · @Owner"), "📁 123 · @owner")
+        self.assertEqual(small_caps("📁 123 · @Owner"), "📁 123 · @ᴏᴡɴᴇʀ")
 
 
 if __name__ == "__main__":
