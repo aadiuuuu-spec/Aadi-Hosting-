@@ -11,6 +11,7 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from telebot import types
+from ui_text import inline_button, restore_small_caps
 
 
 def parse_decision_callback(data, expected_action):
@@ -219,7 +220,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     @bot.message_handler(commands=["updateschannel"])
     def updates(message):
         keyboard = types.InlineKeyboardMarkup()
-        keyboard.add(types.InlineKeyboardButton("✦ ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇs", url="https://t.me/Aadixbots"))
+        keyboard.add(inline_button("✦ ᴊᴏɪɴ ᴜᴘᴅᴀᴛᴇs", url="https://t.me/Aadixbots"))
         bot.send_message(
             message.chat.id,
             "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
@@ -238,7 +239,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     @bot.message_handler(commands=["contactowner"])
     def contact(message):
         keyboard = types.InlineKeyboardMarkup()
-        keyboard.add(types.InlineKeyboardButton("✦ ᴄᴏɴᴛᴀᴄᴛ ᴏᴡɴᴇʀ", url="https://t.me/Chocopie_paglu"))
+        keyboard.add(inline_button("✦ ᴄᴏɴᴛᴀᴄᴛ ᴏᴡɴᴇʀ", url="https://t.me/Chocopie_paglu"))
         bot.send_message(
             message.chat.id,
             "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
@@ -254,11 +255,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     def admin_panel_keyboard():
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.row(
-            types.InlineKeyboardButton("➕ Add Admin", callback_data="adm:add_admin"),
-            types.InlineKeyboardButton("➖ Remove Admin", callback_data="adm:remove_admin"),
+            inline_button("➕ Add Admin", callback_data="adm:add_admin"),
+            inline_button("➖ Remove Admin", callback_data="adm:remove_admin"),
         )
-        kb.add(types.InlineKeyboardButton("📋 List Admins", callback_data="adm:list_admins"))
-        kb.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data="adm:back"))
+        kb.add(inline_button("📋 List Admins", callback_data="adm:list_admins"))
+        kb.add(inline_button("🔙 Back to Main", callback_data="adm:back"))
         return kb
 
     @bot.message_handler(commands=["admin", "adminpanel"])
@@ -336,8 +337,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             return
         for row in rows:
             kb = types.InlineKeyboardMarkup()
-            kb.row(types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{row['id']}"),
-                   types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
+            kb.row(inline_button("✅ Approve", callback_data=f"approval:yes:{row['id']}"),
+                   inline_button("✖ Reject", callback_data=f"approval:no:{row['id']}"))
             body = (f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['project_name'] or row['filename'])}</code>\n"
                     f"Source: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\n"
                     f"User: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>")
@@ -351,10 +352,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     def subscription_menu_keyboard():
         kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.row(types.InlineKeyboardButton("➕ Add Subscription", callback_data="sub:add"),
-               types.InlineKeyboardButton("➖ Remove Subscription", callback_data="sub:remove"))
-        kb.add(types.InlineKeyboardButton("🔍 Check Subscription", callback_data="sub:check"))
-        kb.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data="sub:back"))
+        kb.row(inline_button("➕ Add Subscription", callback_data="sub:add"),
+               inline_button("➖ Remove Subscription", callback_data="sub:remove"))
+        kb.add(inline_button("🔍 Check Subscription", callback_data="sub:check"))
+        kb.add(inline_button("🔙 Back to Main", callback_data="sub:back"))
         return kb
 
     def show_subscription_menu(chat_id, message_id=None):
@@ -421,10 +422,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             except Exception:
                 pass
             lines.append(f"• <b>{html.escape(title)}</b> · <code>{html.escape(channel_id)}</code>")
-            kb.add(types.InlineKeyboardButton(f"✖ Remove {title[:35]}", callback_data=f"channel:remove:{channel_id}"))
-        kb.add(types.InlineKeyboardButton("➕ Add Channel", callback_data="channel:add"))
-        kb.add(types.InlineKeyboardButton("↻ Refresh", callback_data="channel:refresh"))
-        kb.add(types.InlineKeyboardButton("🔙 Back to Main", callback_data="channel:back"))
+            kb.add(inline_button(f"✖ Remove {title[:35]}", callback_data=f"channel:remove:{channel_id}"))
+        kb.add(inline_button("➕ Add Channel", callback_data="channel:add"))
+        kb.add(inline_button("↻ Refresh", callback_data="channel:refresh"))
+        kb.add(inline_button("🔙 Back to Main", callback_data="channel:back"))
         body = ("📢 <b>Force-join Channels</b>\n" +
                 (f"🔒 {len(rows)} channel(s) active. Users must join every channel before uploading.\n\n" + "\n".join(lines)
                  if rows else "🔕 No required channels configured. Users can upload without a channel gate."))
@@ -521,12 +522,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 bot.answer_callback_query(call.id, "User not found.", show_alert=True)
                 return
             keyboard = types.InlineKeyboardMarkup(row_width=2)
-            keyboard.row(types.InlineKeyboardButton("📁 Projects", callback_data=f"userprojects:{uid}"),
-                         types.InlineKeyboardButton("💬 Message", callback_data=f"user:message:{uid}"))
-            keyboard.row(types.InlineKeyboardButton("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
-                         types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
+            keyboard.row(inline_button("📁 Projects", callback_data=f"userprojects:{uid}"),
+                         inline_button("💬 Message", callback_data=f"user:message:{uid}"))
+            keyboard.row(inline_button("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
+                         inline_button("🚫 Ban" if not user["banned"] else "♻ Unban",
                                                     callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
-            keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
+            keyboard.add(inline_button("‹ Back", callback_data="users:page:0"))
             limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
             bot.answer_callback_query(call.id)
             bot.edit_message_text(
@@ -579,12 +580,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     projects_count = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
                     pending_count = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
                 keyboard = types.InlineKeyboardMarkup(row_width=2)
-                keyboard.row(types.InlineKeyboardButton("📁 Projects", callback_data=f"userprojects:{uid}"),
-                             types.InlineKeyboardButton("💬 Message", callback_data=f"user:message:{uid}"))
-                keyboard.row(types.InlineKeyboardButton("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
-                             types.InlineKeyboardButton("🚫 Ban" if not user["banned"] else "♻ Unban",
+                keyboard.row(inline_button("📁 Projects", callback_data=f"userprojects:{uid}"),
+                             inline_button("💬 Message", callback_data=f"user:message:{uid}"))
+                keyboard.row(inline_button("🔧 Set limit", callback_data=f"user:setlimit:{uid}"),
+                             inline_button("🚫 Ban" if not user["banned"] else "♻ Unban",
                                                         callback_data=f"user:ban:{uid}" if not user["banned"] else f"user:unban:{uid}"))
-                keyboard.add(types.InlineKeyboardButton("‹ Back", callback_data="users:page:0"))
+                keyboard.add(inline_button("‹ Back", callback_data="users:page:0"))
                 limit = user["file_limit"] if user["file_limit"] is not None else user_limit(uid)
                 bot.edit_message_text(
                     f"👤 <b>User profile</b>\nID: <code>{uid}</code>\nStatus: {'Banned' if user['banned'] else 'Active'}\n"
@@ -952,8 +953,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             )
         kb = types.InlineKeyboardMarkup()
         kb.row(
-            types.InlineKeyboardButton("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
-            types.InlineKeyboardButton("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
+            inline_button("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
+            inline_button("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
         )
         bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\nThis will copy the message you just sent to every known user.", reply_markup=kb)
 
@@ -978,8 +979,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             )
         kb = types.InlineKeyboardMarkup()
         kb.row(
-            types.InlineKeyboardButton("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
-            types.InlineKeyboardButton("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
+            inline_button("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
+            inline_button("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
         )
         bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\nThis will copy your replied message to every user registered with the bot.", reply_markup=kb)
 
@@ -1125,8 +1126,8 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             )
         keyboard = types.InlineKeyboardMarkup()
         keyboard.row(
-            types.InlineKeyboardButton("✅ Approve install", callback_data=f"depapproval:yes:{request_id}"),
-            types.InlineKeyboardButton("✖ Reject", callback_data=f"depapproval:no:{request_id}"),
+            inline_button("✅ Approve install", callback_data=f"depapproval:yes:{request_id}"),
+            inline_button("✖ Reject", callback_data=f"depapproval:no:{request_id}"),
         )
         package_text = ", ".join(packages) if packages else "Read project dependency manifest"
         bot.send_message(
@@ -1155,7 +1156,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             return
         submit_dependency_request(message, parts[1].strip(), parts[2:])
 
-    @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() == "📦 Manual Install")
+    @bot.message_handler(func=lambda m: bool(m.text) and restore_small_caps(m.text.strip()) == "📦 Manual Install")
     def manual_install_menu(message):
         admin_view = is_admin(message.from_user.id)
         with connect() as conn:
@@ -1175,7 +1176,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         for row in rows:
             label = row["project_name"] or row["filename"]
             owner_suffix = f" · {row['user_id']}" if admin_view and row["user_id"] != message.from_user.id else ""
-            keyboard.add(types.InlineKeyboardButton(
+            keyboard.add(inline_button(
                 f"{label} · {row['language']}{owner_suffix}"[:64],
                 callback_data=f"manualproject:{row['id']}",
             ))
@@ -1280,13 +1281,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         kb = types.InlineKeyboardMarkup()
         support_group_url = os.getenv("SUPPORT_GROUP_URL", "https://t.me/Aadixbots").strip()
         if support_group_url:
-            kb.add(types.InlineKeyboardButton("💬 Join Support Group", url=support_group_url))
+            kb.add(inline_button("💬 Join Support Group", url=support_group_url))
         with connect() as conn:
             channels = conn.execute("SELECT channel,invite_link FROM force_join_channels").fetchall()
         for item in channels:
             if item["invite_link"]:
-                kb.add(types.InlineKeyboardButton("📢 Join channel", url=item["invite_link"]))
-        kb.add(types.InlineKeyboardButton("🔄 I have joined — Verify", callback_data="join:check"))
+                kb.add(inline_button("📢 Join channel", url=item["invite_link"]))
+        kb.add(inline_button("🔄 I have joined — Verify", callback_data="join:check"))
         return kb
 
     @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data == "join:check")
@@ -1390,7 +1391,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if not owner_only(message):
             return
         parts = (message.text or "").split()
-        if len(parts) > 1 and (message.text or "").strip() != "📢 Channel Add":
+        if len(parts) > 1 and restore_small_caps((message.text or "").strip()) != "📢 Channel Add":
             add_channel_from_text(message, " ".join(parts[1:]))
             return
         show_channel_management(message.chat.id)
@@ -1443,16 +1444,16 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
             status = "🚫" if row["banned"] else "🟢"
             limit = row["file_limit"] if row["file_limit"] is not None else user_limit(uid)
-            keyboard.add(types.InlineKeyboardButton(
+            keyboard.add(inline_button(
                 f"{status} {uid} · 📁 {projects}/{limit} · ⏳ {pending}",
                 callback_data=f"userpanel:{uid}",
             ))
         nav = []
         if page > 0:
-            nav.append(types.InlineKeyboardButton("‹", callback_data=f"users:page:{page-1}"))
-        nav.append(types.InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="users:noop"))
+            nav.append(inline_button("‹", callback_data=f"users:page:{page-1}"))
+        nav.append(inline_button(f"{page+1}/{total_pages}", callback_data="users:noop"))
         if page + 1 < total_pages:
-            nav.append(types.InlineKeyboardButton("›", callback_data=f"users:page:{page+1}"))
+            nav.append(inline_button("›", callback_data=f"users:page:{page+1}"))
         keyboard.row(*nav)
         text = (
             "👥 <b>User management</b>\n"
@@ -1639,7 +1640,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 reply_markup=file_keyboard(row["id"]),
             )
 
-    @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() in {
+    @bot.message_handler(func=lambda m: bool(m.text) and restore_small_caps(m.text.strip()) in {
         "⚡ Bot Speed", "📊 Statistics", "📦 Manual Install", "🛠️ Manual Install", "👤 My Info",
         "📢 Updates Channel", "📞 Contact Owner", "💳 Subscriptions",
         "📢 Broadcast", "🔒 Lock Bot", "🔓 Unlock Bot", "🟢 Run All Code",
@@ -1647,7 +1648,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         "📢 Channel Add", "📂 Check All Files",
     })
     def reply_menu_dispatch(message):
-        label = message.text.strip()
+        label = restore_small_caps(message.text.strip())
         actions = {
             "⚡ Bot Speed": botspeed,
             "📊 Statistics": statistics,
