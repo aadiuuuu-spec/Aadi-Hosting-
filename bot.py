@@ -236,7 +236,7 @@ def owned_file(file_id, user_id):
 
 
 def main_menu_keyboard(user_id):
-    """Persistent user/owner reply menus matching the supplied Aadi X Host reference."""
+    """Match the reference bot's persistent reply-keyboard layout."""
     kb = types.ReplyKeyboardMarkup(row_width=2, resize_keyboard=True, is_persistent=True)
     kb.row(types.KeyboardButton("📢 Updates Channel"))
     kb.row(types.KeyboardButton("📤 Upload File"), types.KeyboardButton("📂 Check Files"))
@@ -249,7 +249,7 @@ def main_menu_keyboard(user_id):
             types.KeyboardButton("🟢 Run All Code"),
         )
         kb.row(types.KeyboardButton("👥 User Management"), types.KeyboardButton("📋 Pending Files"))
-        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("📦 Manual Install"))
+        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("🛠️ Manual Install"))
         kb.row(types.KeyboardButton("📢 Channel Add"), types.KeyboardButton("👤 My Info"))
     else:
         kb.row(types.KeyboardButton("📦 Manual Install"), types.KeyboardButton("👤 My Info"))
@@ -260,18 +260,23 @@ def main_menu_keyboard(user_id):
 bot._aadi_host_main_menu_keyboard = main_menu_keyboard
 
 
-def file_keyboard(file_id):
-    """Render only the controls that make sense for the container's current state."""
-    kb = types.InlineKeyboardMarkup()
+
+
+def _project_is_running(file_id):
     try:
         state = run_docker(
             ["inspect", "-f", "{{.State.Running}}", f"aadi-host-{file_id}"],
             timeout=5,
         )
-        is_running = state.returncode == 0 and state.stdout.strip().lower() == "true"
-    except Exception:
-        is_running = False
+        return state.returncode == 0 and state.stdout.strip().lower() == "true"
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return False
 
+
+def file_keyboard(file_id, include_back=True):
+    """Render state-aware controls for a single project."""
+    kb = types.InlineKeyboardMarkup()
+    is_running = _project_is_running(file_id)
     if is_running:
         kb.row(
             types.InlineKeyboardButton("🔴 Stop", callback_data=f"stop:{file_id}"),
@@ -288,7 +293,58 @@ def file_keyboard(file_id):
         )
         kb.row(types.InlineKeyboardButton("📜 View Logs", callback_data=f"logs:{file_id}"))
     kb.row(types.InlineKeyboardButton("✏️ Change Main File", callback_data=f"mainfile:{file_id}"))
+    if include_back:
+        kb.row(types.InlineKeyboardButton("🔙 Back to Projects", callback_data="files:back"))
     return kb
+
+
+def _project_detail_text(row, is_running=None):
+    if is_running is None:
+        is_running = _project_is_running(row["id"])
+    status = "🟢 Running" if is_running else "🔴 Stopped"
+    return (
+        f"⚙️ <b>Project:</b> {html.escape(row['project_name'] or row['filename'])}\n"
+        f"📄 <b>Main File:</b> <code>{html.escape(Path(row['path']).name)}</code> "
+        f"(<code>{html.escape(row['language'])}</code>)\n"
+        f"📦 <b>Uploaded:</b> <code>{html.escape(row['source_filename'] or row['filename'])}</code>\n"
+        f"🆔 <b>Project ID:</b> <code>{html.escape(row['id'])}</code>\n"
+        f"👤 <b>Owner:</b> <code>{row['user_id']}</code>\n"
+        f"📊 <b>Status:</b> {status}"
+    )
+
+
+def _project_list_content(user_id):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, user_id, filename, project_name, source_filename, path, language "
+            "FROM files WHERE user_id=? ORDER BY created_at DESC",
+            (user_id,),
+        ).fetchall()
+    if not rows:
+        return (
+            "📂 <b>Your Projects</b>\n\n"
+            "<i>You have no projects yet.</i>\n\n"
+            "Use 📤 <b>Upload File</b> to add your first script!",
+            None,
+        )
+    keyboard = types.InlineKeyboardMarkup(row_width=1)
+    for row in rows:
+        status_icon = "🟢" if _project_is_running(row["id"]) else "🔴"
+        name = row["project_name"] or row["filename"]
+        keyboard.add(types.InlineKeyboardButton(
+            f"{status_icon} {name}"[:64],
+            callback_data=f"project:{row['id']}",
+        ))
+    return (
+        f"📂 <b>Your Projects</b>\n"
+        f"──────────────────────\n"
+        f"📁 Total: <b>{len(rows)}</b>\n\n"
+        "<i>Tap a project to open its controls.</i>",
+        keyboard,
+    )
+
+
+
 
 # Register administrative handlers before the catch-all project callback handler.
 register_admin_features(bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboard, UPLOAD_DIR)
@@ -297,11 +353,7 @@ register_admin_features(bot, DB_PATH, ADMIN_ID, MAX_FILES_PER_USER, file_keyboar
 
 @bot.message_handler(commands=["start"])
 def start(message):
-    """Show a polished welcome screen inspired by the uploaded host bot UI.
-
-    Keep this presentation layer on the existing Docker-backed MVP; do not
-    import the archive's host-process execution implementation.
-    """
+    """Render the reference welcome screen while retaining this bot's DB-backed account data."""
     user = message.from_user
     user_id = user.id
     membership_check = getattr(bot, "_aadi_host_check_membership", None)
@@ -312,70 +364,76 @@ def start(message):
             reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
         )
         return
+    if getattr(bot, "_aadi_host_is_locked", lambda: False)() and user_id != ADMIN_ID:
+        bot.send_message(message.chat.id, "🔒 <b>Bot Temporarily Locked</b>\n\nThe owner has temporarily disabled hosting.")
+        return
+
     with db() as conn:
         conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
-    display_name = html.escape(user.first_name or "there")
-    username = f"@{html.escape(user.username)}" if user.username else "Not set"
-    mention = f'<a href="tg://user?id={user_id}">{display_name}</a>'
-    rank = "👑 Owner" if user_id == ADMIN_ID else ("🛡️ Admin" if getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id) else "🆓 Free User")
-    expiry_info = ""
-    if user_id != ADMIN_ID and rank == "🆓 Free User":
-        from datetime import datetime, timezone
-        with db() as conn:
-            subscription = conn.execute(
-                "SELECT expires_at FROM subscriptions WHERE user_id=?", (user_id,)
-            ).fetchone()
+        approved_count = conn.execute(
+            "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
+        ).fetchone()[0]
+        subscription = conn.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=?", (user_id,)
+        ).fetchone()
+
+    # Only approved projects count as the reference bot's "Files" total.
+    project_count = approved_count
+    quota = getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id)
+    quota_label = "Unlimited" if quota == float("inf") else str(quota)
+
+    from datetime import datetime, timezone
+    if user_id == ADMIN_ID:
+        rank = "👑 Owner"
+        expiry_info = ""
+    elif getattr(bot, "_aadi_host_is_admin", lambda uid: False)(user_id):
+        rank = "🛡️ Admin"
+        expiry_info = ""
+    else:
+        rank = "🆓 Free User"
+        expiry_info = ""
         if subscription:
             try:
                 expiry = datetime.fromisoformat(subscription["expires_at"])
                 if expiry.tzinfo is None:
                     expiry = expiry.replace(tzinfo=timezone.utc)
-                now = datetime.now(timezone.utc)
-                if expiry > now:
-                    rank = "💎 Premium"
-                    days_left = max(1, (expiry - now).days)
-                    expiry_info = f"\n⏳ Subscription: <b>{days_left} days left</b>"
+                remaining = expiry - datetime.now(timezone.utc)
+                if remaining.total_seconds() > 0:
+                    rank = "⭐ Premium"
+                    days_left = max(0, remaining.days)
+                    expiry_info = f"\n⏳ Subscription expires in: <b>{days_left} days</b>"
+                else:
+                    with db() as conn:
+                        conn.execute("DELETE FROM subscriptions WHERE user_id=?", (user_id,))
             except (TypeError, ValueError):
                 pass
 
-    with db() as conn:
-        approved_count = conn.execute(
-            "SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)
-        ).fetchone()[0]
-        pending_count = conn.execute(
-            "SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)
-        ).fetchone()[0]
-        wizard_count = conn.execute(
-            "SELECT COUNT(*) FROM upload_wizards WHERE user_id=?", (user_id,)
-        ).fetchone()[0]
-    project_count = approved_count + pending_count + wizard_count
-    quota = getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id)
-    quota_label = "∞" if quota == float("inf") else str(quota)
-
+    display_name = html.escape(user.first_name or "there")
+    username = html.escape(f"@{user.username}" if user.username else "Not set")
     welcome_text = (
         "╔═════════════════════╗\n"
         "      🚀 <b>˹ᴧᴧᴅɪ ꭙ ʜᴏsᴛ˼</b>\n"
         "╚═════════════════════╝\n"
-        f"👋 Hey {mention}, welcome back!\n\n"
+        f"👋 Hey <b>{display_name}</b>, welcome back!\n\n"
         "──────────────────────\n"
-        f"🆔 ID: <code>{user_id}</code>\n"
-        f"✳️ Username: {username}\n"
-        f"🏖️ Rank: {rank}{expiry_info}\n"
-        f"📁 Projects: <b>{project_count} / {quota_label}</b>\n"
+        f"🆔 <b>ID:</b> <code>{user_id}</code>\n"
+        f"✳️ <b>Username:</b> <code>{username}</code>\n"
+        f"🏖️ <b>Rank:</b> {rank}{expiry_info}\n"
+        f"📁 <b>Projects:</b> <code>{project_count}</code> / <code>{quota_label}</code>\n"
         "──────────────────────\n\n"
         "⚡ <b>What can I do for you?</b>\n"
         "› Upload .py / .js scripts or .zip archives\n"
         "› Run &amp; manage your bots 24/7\n"
         "› Auto-install missing packages\n\n"
-        "👇 Tap a button below to get started!"
+        "👇 <b>Tap a button below to get started!</b>"
     )
-
     bot.send_message(
         message.chat.id,
         welcome_text,
         reply_markup=main_menu_keyboard(user_id),
         disable_web_page_preview=True,
     )
+
 
 
 
@@ -416,23 +474,18 @@ def list_files(message):
     if user_id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id) <= 0:
         bot.reply_to(message, "⛔ Your hosting access is restricted. Contact the owner.")
         return
-    with db() as conn:
-        rows = conn.execute(
-            "SELECT id, filename, project_name, source_filename, path FROM files WHERE user_id=? ORDER BY created_at DESC",
-            (message.from_user.id,),
-        ).fetchall()
-    if not rows:
-        bot.reply_to(message, "You have no uploaded files yet.")
-        return
-    for row in rows:
-        bot.send_message(
-            message.chat.id,
-            f"📁 <b>{html.escape(row['project_name'] or row['filename'])}</b>\n"
-            f"▶ Main: <code>{html.escape(Path(row['path']).name)}</code>\n"
-            f"📄 Upload: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\n"
-            f"<code>ID: {html.escape(row['id'])}</code>",
-            reply_markup=file_keyboard(row["id"]),
+    membership_check = getattr(bot, "_aadi_host_check_membership", None)
+    if user_id != ADMIN_ID and membership_check and not membership_check(user_id):
+        bot.reply_to(
+            message,
+            "🔐 Join the support group and required channels before viewing your projects.",
+            reply_markup=getattr(bot, "_aadi_host_join_keyboard", lambda: None)(),
         )
+        return
+    text, keyboard = _project_list_content(user_id)
+    bot.send_message(message.chat.id, text, reply_markup=keyboard, disable_web_page_preview=True)
+
+
 
 
 @bot.message_handler(commands=["uploadfile"])
@@ -717,6 +770,49 @@ def rename_project(message):
     bot.reply_to(message, f"Project renamed to <b>{html.escape(name)}</b>.")
 
 
+@bot.callback_query_handler(func=lambda call: bool(call.data) and (call.data.startswith("project:") or call.data == "files:back"))
+def project_navigation(call):
+    user_id = call.from_user.id
+    if call.data == "files:back":
+        text, keyboard = _project_list_content(user_id)
+        bot.answer_callback_query(call.id)
+        try:
+            bot.edit_message_text(
+                text, call.message.chat.id, call.message.message_id,
+                reply_markup=keyboard, disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            if "message is not modified" not in str(exc).lower():
+                bot.send_message(call.message.chat.id, text, reply_markup=keyboard)
+        return
+
+    file_id = call.data.split(":", 1)[1]
+    with db() as conn:
+        row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
+    is_admin = getattr(bot, "_aadi_host_is_admin", lambda uid: uid == ADMIN_ID)(user_id)
+    if not row or (row["user_id"] != user_id and not is_admin):
+        bot.answer_callback_query(call.id, "Project not found or permission denied.", show_alert=True)
+        return
+    if user_id != ADMIN_ID and getattr(bot, "_aadi_host_user_limit", lambda uid: MAX_FILES_PER_USER)(user_id) <= 0:
+        bot.answer_callback_query(call.id, "Your hosting access is restricted.", show_alert=True)
+        return
+    bot.answer_callback_query(call.id)
+    try:
+        bot.edit_message_text(
+            _project_detail_text(row),
+            call.message.chat.id,
+            call.message.message_id,
+            reply_markup=file_keyboard(file_id),
+            disable_web_page_preview=True,
+        )
+    except Exception as exc:
+        if "message is not modified" not in str(exc).lower():
+            bot.send_message(
+                call.message.chat.id, _project_detail_text(row),
+                reply_markup=file_keyboard(file_id),
+            )
+
+
 @bot.callback_query_handler(func=lambda call: bool(call.data) and call.data.startswith("mainfile:"))
 def main_file_actions(call):
     parts = call.data.split(":")
@@ -860,9 +956,12 @@ def manage_file(call):
                 progress.message_id,
             )
             try:
-                bot.edit_message_reply_markup(
-                    call.message.chat.id, call.message.message_id,
+                bot.edit_message_text(
+                    _project_detail_text(row, is_running=True),
+                    call.message.chat.id,
+                    call.message.message_id,
                     reply_markup=file_keyboard(file_id),
+                    disable_web_page_preview=True,
                 )
             except Exception:
                 pass
@@ -874,9 +973,12 @@ def manage_file(call):
                 conn.execute("UPDATE files SET container_id=NULL WHERE id=?", (file_id,))
             bot.send_message(call.message.chat.id, "■ Container stopped.")
             try:
-                bot.edit_message_reply_markup(
-                    call.message.chat.id, call.message.message_id,
+                bot.edit_message_text(
+                    _project_detail_text(row, is_running=False),
+                    call.message.chat.id,
+                    call.message.message_id,
                     reply_markup=file_keyboard(file_id),
+                    disable_web_page_preview=True,
                 )
             except Exception:
                 pass
