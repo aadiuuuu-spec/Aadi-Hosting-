@@ -955,7 +955,7 @@ def register_admin_features(
         with connect() as conn:
             row = conn.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (uid,)).fetchone()
         if not row:
-            bot.reply_to(message, f"🆓 Free plan · project limit {user_limit(uid)}.")
+            bot.reply_to(message, f"🆓 Free plan · project limit {display_user_limit(uid)}.")
             return
         from datetime import datetime, timezone
         try:
@@ -965,7 +965,7 @@ def register_admin_features(
             active = expiry > datetime.now(timezone.utc)
         except ValueError:
             active = False
-        bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {user_limit(uid)}")
+        bot.reply_to(message, f"{'💎 Active subscription' if active else '⌛ Subscription expired'}\nExpiry: <code>{html.escape(row['expires_at'])}</code>\nProject limit: {display_user_limit(uid)}")
 
 
     def submit_dependency_request(message, project_id, packages):
@@ -1294,9 +1294,6 @@ def register_admin_features(
             return
         bot.reply_to(message, "\n".join(f"• <code>{html.escape(r['channel'])}</code> — {html.escape(r['invite_link'])}" for r in rows))
 
-    bot._aadi_host_check_membership = member_of_required_channels
-    bot._aadi_host_join_keyboard = join_keyboard
-
     @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data == "join:check")
     def join_check_callback(call):
         if member_of_required_channels(call.from_user.id):
@@ -1322,7 +1319,7 @@ def register_admin_features(
                 projects = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (uid,)).fetchone()[0]
                 pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (uid,)).fetchone()[0]
             status = "🚫" if row["banned"] else "🟢"
-            limit = row["file_limit"] if row["file_limit"] is not None else user_limit(uid)
+            limit = row["file_limit"] if row["file_limit"] is not None else display_user_limit(uid)
             keyboard.add(types.InlineKeyboardButton(
                 f"{status} {uid} · 📁 {projects}/{limit} · ⏳ {pending}",
                 callback_data=f"userpanel:{uid}",
