@@ -407,6 +407,30 @@ def upload_file_prompt(message):
     bot.reply_to(message, "📤 Send your .py, .js, or validated .zip project as a Telegram document. Every upload is reviewed by the owner before it can run.")
 
 
+def cleanup_expired_upload_wizards():
+    """Remove abandoned upload drafts and their original ZIP archives after 30 minutes."""
+    with db() as conn:
+        expired = conn.execute(
+            "SELECT id,path,source_archive_path FROM upload_wizards "
+            "WHERE created_at <= datetime('now','-30 minutes')"
+        ).fetchall()
+        conn.execute(
+            "DELETE FROM upload_wizards WHERE created_at <= datetime('now','-30 minutes')"
+        )
+    for row in expired:
+        target = Path(row["path"]).resolve()
+        if UPLOAD_DIR.resolve() in target.parents and target.is_file():
+            root = project_root_for(target)
+            if root != UPLOAD_DIR.resolve():
+                shutil.rmtree(root, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+        archive = Path(row["source_archive_path"]).resolve() if row["source_archive_path"] else None
+        if archive and PENDING_ZIPS_DIR.resolve() in archive.parents:
+            archive.unlink(missing_ok=True)
+    return len(expired)
+
+
 @bot.message_handler(func=lambda message: bool(message.text) and message.text.strip() in {"📤 Upload File", "📂 Check Files", "🆘 Help"})
 def main_menu_action(message):
     """Route the core reply-keyboard actions to their canonical handlers."""
@@ -445,6 +469,7 @@ def upload(message):
         bot.reply_to(message, "⛔ Your account is restricted. Contact the owner.")
         return
 
+    cleanup_expired_upload_wizards()
     with db() as conn:
         approved = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)).fetchone()[0]
         pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)).fetchone()[0]
