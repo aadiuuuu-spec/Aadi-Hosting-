@@ -48,8 +48,8 @@ class AdminMenuContractTests(unittest.TestCase):
         }
         self.assertIn(mapping["🛠️ Manual Install"], defined)
         self.assertIn(mapping["🟢 Run All Code"], defined)
-        self.assertIn('types.KeyboardButton("📦 Manual Install")', self.bot_source)
-        self.assertIn('types.KeyboardButton("🟢 Run All Code")', self.bot_source)
+        self.assertIn('keyboard_button("📦 Manual Install")', self.bot_source)
+        self.assertIn('keyboard_button("🟢 Run All Code")', self.bot_source)
 
     def test_subscription_menu_callbacks_are_handled(self):
         keyboard = find_function(self.admin_tree, "subscription_menu_keyboard")
