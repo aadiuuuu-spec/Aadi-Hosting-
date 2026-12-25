@@ -116,8 +116,14 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                 subscribed = expiry > datetime.now(timezone.utc)
             except ValueError:
                 subscribed = False
-        plan_limit = max(default_limit, 5) if subscribed else default_limit
-        return custom if custom is not None else plan_limit
+        # Match the reference bot's hard ceiling: subscriptions and
+        # custom limits cannot raise a regular account above five projects.
+        plan_limit = min(5, max(0, int(default_limit)))
+        effective = custom if custom is not None else (5 if subscribed else plan_limit)
+        try:
+            return min(5, max(0, int(effective)))
+        except (TypeError, ValueError):
+            return plan_limit
 
     def owner_only(message):
         if not is_owner(message.from_user.id):
@@ -171,18 +177,42 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     def statistics(message):
         with connect() as conn:
             users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
-            projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            projects = conn.execute("SELECT id,user_id FROM files").fetchall()
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
+        running = 0
+        own_running = 0
+        for project in projects:
+            try:
+                check = subprocess.run(
+                    ["docker", "inspect", "-f", "{{.State.Running}}", f"aadi-host-{project['id']}"],
+                    capture_output=True, text=True, timeout=4, check=False,
+                )
+                if check.returncode == 0 and check.stdout.strip().lower() == "true":
+                    running += 1
+                    if project["user_id"] == message.from_user.id:
+                        own_running += 1
+            except Exception:
+                continue
+        started_at = getattr(bot, "_aadi_host_started_at", None)
+        uptime = max(0, int(time.monotonic() - started_at)) if started_at else 0
+        days, rem = divmod(uptime, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes, seconds = divmod(rem, 60)
+        uptime_text = f"{days}d {hours}h {minutes}m {seconds}s"
         bot.reply_to(
             message,
             "╭─「 ᴀᴀᴅɪ × ʜᴏsᴛ 」─╮\n"
             "📊 <b>ʜᴏsᴛɪɴɢ sᴛᴀᴛɪsᴛɪᴄs</b>\n"
             "────────────────────\n"
             f"👥 ᴜsᴇʀs: <b>{users}</b>\n"
-            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{projects}</b>\n"
+            f"📁 ᴘʀᴏᴊᴇᴄᴛs: <b>{len(projects)}</b>\n"
+            f"🟢 ʀᴜɴɴɪɴɢ: <b>{running}</b>\n"
+            f"🤖 ʏᴏᴜʀ ʀᴜɴɴɪɴɢ: <b>{own_running}</b>\n"
             f"🕓 ᴘᴇɴᴅɪɴɢ: <b>{pending}</b>\n"
             f"🚫 ʀᴇsᴛʀɪᴄᴛᴇᴅ: <b>{banned}</b>\n"
+            f"⏱️ ᴜᴘᴛɪᴍᴇ: <b>{uptime_text}</b>\n"
+            f"🔒 sᴛᴀᴛᴜs: <b>{'Locked' if locked() else 'Unlocked'}</b>\n"
             "╰────────────────────"
         )
 
@@ -1127,6 +1157,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
 
     def member_of_required_channels(uid):
+        # Owner and trusted admins retain access when membership cannot be
+        # checked, matching the reference bot's admin exemption.
+        if is_admin(uid):
+            return True
         # The support group is mandatory in addition to every owner-configured
         # force-join channel. Missing configuration or an API verification
         # failure blocks access rather than silently bypassing the gate.
@@ -1304,14 +1338,6 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             return
         bot.reply_to(message, "\n".join(f"• <code>{html.escape(r['channel'])}</code> — {html.escape(r['invite_link'])}" for r in rows))
 
-    @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data == "join:check")
-    def join_check_callback(call):
-        if member_of_required_channels(call.from_user.id):
-            bot.answer_callback_query(call.id, "Membership verified.")
-            bot.send_message(call.message.chat.id, "✅ Membership verified. You can upload your project now.")
-        else:
-            bot.answer_callback_query(call.id, "Join every required channel first.", show_alert=True)
-
     def show_users_page(chat_id, message_id=None, page=0):
         page_size = 15
         with connect() as conn:
@@ -1479,6 +1505,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         audit(message.from_user.id, "stop_all_projects", f"stopped={stopped},failed={failed}")
         bot.reply_to(message, f"■ Stop-all complete\nStopped: {stopped}\nFailed: {failed}")
 
+    bot._aadi_host_started_at = time.monotonic()
     bot._aadi_host_check_membership = member_of_required_channels
     bot._aadi_host_join_keyboard = join_keyboard
 
