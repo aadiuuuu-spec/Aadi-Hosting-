@@ -88,6 +88,15 @@ class AdminMenuContractTests(unittest.TestCase):
         self.assertIn("source_archive_path", self.bot_source)
         self.assertIn("PENDING_ZIPS_DIR", self.bot_source)
 
+    def test_abandoned_upload_wizards_clean_project_and_pending_zip(self):
+        cleanup = find_function(self.bot_tree, "cleanup_expired_upload_wizards")
+        source = ast.unparse(cleanup)
+        self.assertIn("datetime('now','-30 minutes')", source)
+        self.assertIn("source_archive_path", source)
+        self.assertIn("PENDING_ZIPS_DIR", source)
+        upload = find_function(self.bot_tree, "upload")
+        self.assertIn("cleanup_expired_upload_wizards", ast.unparse(upload))
+
     def test_menu_broadcast_accepts_a_message_without_replying_to_one(self):
         dispatch = find_function(self.admin_tree, "reply_menu_dispatch")
         actions = next(
