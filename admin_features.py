@@ -48,6 +48,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         CREATE TABLE IF NOT EXISTS pending_uploads (
             id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
             filename TEXT NOT NULL, path TEXT NOT NULL, language TEXT NOT NULL,
+            source_archive_path TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS user_controls (
@@ -248,7 +249,16 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             kb = types.InlineKeyboardMarkup()
             kb.row(types.InlineKeyboardButton("✅ Approve", callback_data=f"approval:yes:{row['id']}"),
                    types.InlineKeyboardButton("✖ Reject", callback_data=f"approval:no:{row['id']}"))
-            bot.send_message(chat_id, f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['project_name'] or row['filename'])}</code>\nSource: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\nUser: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>", reply_markup=kb)
+            body = (f"🕓 <b>Review request</b>\nProject: <code>{html.escape(row['project_name'] or row['filename'])}</code>\n"
+                    f"Source: <code>{html.escape(row['source_filename'] or row['filename'])}</code>\n"
+                    f"User: <code>{row['user_id']}</code>\nLanguage: {row['language']}\nRequest: <code>{row['id']}</code>")
+            archive_path = Path(row["source_archive_path"]).resolve() if row["source_archive_path"] else None
+            archive_root = (Path(upload_dir).resolve().parent / "pending_zips").resolve()
+            if archive_path and archive_root in archive_path.parents and archive_path.is_file():
+                with archive_path.open("rb") as archive:
+                    bot.send_document(chat_id, archive, caption=body, reply_markup=kb)
+            else:
+                bot.send_message(chat_id, body, reply_markup=kb)
 
     def subscription_menu_keyboard():
         kb = types.InlineKeyboardMarkup(row_width=2)
@@ -651,6 +661,10 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     text = "✖ Your upload was rejected by the owner."
                     action = "reject_upload"
                 conn.execute("DELETE FROM pending_uploads WHERE id=?", (request_id,))
+            archive_path = Path(row["source_archive_path"]).resolve() if row["source_archive_path"] else None
+            archive_root = (Path(upload_dir).resolve().parent / "pending_zips").resolve()
+            if archive_path and archive_root in archive_path.parents:
+                archive_path.unlink(missing_ok=True)
             audit(call.from_user.id, action, f"{request_id}:{row['user_id']}")
             try:
                 bot.send_message(row["chat_id"], text)
@@ -803,6 +817,32 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             conn.execute("INSERT INTO user_controls(user_id,file_limit) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET file_limit=excluded.file_limit,updated_at=CURRENT_TIMESTAMP", (uid, limit))
         audit(message.from_user.id, "set_user_limit", f"{uid}:{limit}")
         bot.reply_to(message, f"✅ User <code>{uid}</code> limit set to {limit}.")
+
+    def prepare_menu_broadcast(message):
+        if not is_owner(message.from_user.id):
+            bot.reply_to(message, "⛔ Owner access only.")
+            return
+        if (message.text or "").strip().lower() == "/cancel":
+            bot.reply_to(message, "✖ Broadcast cancelled.")
+            return
+        request_id = uuid.uuid4().hex[:12]
+        with connect() as conn:
+            conn.execute(
+                "INSERT INTO pending_broadcasts(id,actor_id,source_chat_id,source_message_id) VALUES(?,?,?,?)",
+                (request_id, message.from_user.id, message.chat.id, message.message_id),
+            )
+        kb = types.InlineKeyboardMarkup()
+        kb.row(
+            types.InlineKeyboardButton("✅ Confirm broadcast", callback_data=f"broadcast:yes:{request_id}"),
+            types.InlineKeyboardButton("✖ Cancel", callback_data=f"broadcast:no:{request_id}"),
+        )
+        bot.reply_to(message, "⚠️ <b>Confirm broadcast</b>\nThis will copy the message you just sent to every known user.", reply_markup=kb)
+
+    def broadcast_menu(message):
+        if not owner_only(message):
+            return
+        prompt = bot.send_message(message.chat.id, "📢 Send the message to broadcast, or /cancel.")
+        bot.register_next_step_handler(prompt, prepare_menu_broadcast)
 
     @bot.message_handler(commands=["broadcast"])
     def broadcast(message):
@@ -991,19 +1031,26 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
 
     @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() == "📦 Manual Install")
     def manual_install_menu(message):
+        admin_view = is_admin(message.from_user.id)
         with connect() as conn:
-            rows = conn.execute(
-                "SELECT id,project_name,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC",
-                (message.from_user.id,),
-            ).fetchall()
+            if admin_view:
+                rows = conn.execute(
+                    "SELECT id,user_id,project_name,filename,language FROM files ORDER BY created_at DESC LIMIT 100"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id,user_id,project_name,filename,language FROM files WHERE user_id=? ORDER BY created_at DESC",
+                    (message.from_user.id,),
+                ).fetchall()
         if not rows:
             bot.reply_to(message, "Upload and get approval for a project before installing dependencies.")
             return
         keyboard = types.InlineKeyboardMarkup(row_width=1)
         for row in rows:
             label = row["project_name"] or row["filename"]
+            owner_suffix = f" · {row['user_id']}" if admin_view and row["user_id"] != message.from_user.id else ""
             keyboard.add(types.InlineKeyboardButton(
-                f"{label} · {row['language']}",
+                f"{label} · {row['language']}{owner_suffix}"[:64],
                 callback_data=f"manualproject:{row['id']}",
             ))
         bot.send_message(message.chat.id, "Choose the project to install dependencies for:", reply_markup=keyboard)
@@ -1351,7 +1398,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
                     mount += ["-v", f"{dependency_dir}:/deps:ro"]
                 elif (dependency_dir / "node_modules").is_dir() and row["language"] == "javascript":
                     mount += ["-v", f"{dependency_dir / 'node_modules'}:/app/node_modules:ro"]
-                args = ["docker", "run", "-d", "--name", name, "--network", os.getenv("HOSTING_NETWORK", "bridge"),
+                args = ["docker", "run", "-d", "--name", name, "--restart", "unless-stopped", "--network", os.getenv("HOSTING_NETWORK", "bridge"),
                         "--memory", "192m", "--memory-swap", "192m", "--cpus", "0.50",
                         "--pids-limit", "48", "--read-only", "--user", f"{os.getuid()}:{os.getgid()}",
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -1444,12 +1491,12 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         actions = {
             "⚡ Bot Speed": botspeed,
             "📊 Statistics": statistics,
-            "📦 Manual Install": manual_install_request,
             "👤 My Info": myinfo,
             "📢 Updates Channel": updates,
             "📞 Contact Owner": contact,
-            "🛠️ Manual Install": manual_install_request,
-            "📢 Broadcast": broadcast,
+            "📦 Manual Install": manual_install_menu,
+            "🛠️ Manual Install": manual_install_menu,
+            "📢 Broadcast": broadcast_menu,
             "🟢 Run All Code": run_all_projects,
             "👥 User Management": user_management,
             "📋 Pending Files": pending_cmd,

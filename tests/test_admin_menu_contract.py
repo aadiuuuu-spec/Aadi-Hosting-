@@ -37,7 +37,9 @@ class AdminMenuContractTests(unittest.TestCase):
             for key, value in zip(actions.keys, actions.values)
             if isinstance(key, ast.Constant) and isinstance(value, ast.Name)
         }
-        self.assertEqual(mapping.get("🛠️ Manual Install"), "manual_install_request")
+        self.assertEqual(mapping.get("📦 Manual Install"), "manual_install_menu")
+        self.assertEqual(mapping.get("🛠️ Manual Install"), "manual_install_menu")
+        self.assertEqual(mapping.get("📢 Broadcast"), "broadcast_menu")
         self.assertEqual(mapping.get("🟢 Run All Code"), "run_all_projects")
         defined = {
             node.name
@@ -46,7 +48,7 @@ class AdminMenuContractTests(unittest.TestCase):
         }
         self.assertIn(mapping["🛠️ Manual Install"], defined)
         self.assertIn(mapping["🟢 Run All Code"], defined)
-        self.assertIn('types.KeyboardButton("🛠️ Manual Install")', self.bot_source)
+        self.assertIn('types.KeyboardButton("📦 Manual Install")', self.bot_source)
         self.assertIn('types.KeyboardButton("🟢 Run All Code")', self.bot_source)
 
     def test_subscription_menu_callbacks_are_handled(self):
@@ -76,6 +78,58 @@ class AdminMenuContractTests(unittest.TestCase):
         self.assertIn("get_chat_member", add_text)
         self.assertIn("administrator", add_prompt)
         self.assertIn("administrator", add_text)
+
+    def test_project_controls_follow_container_state_and_keep_restart_policy(self):
+        keyboard = ast.unparse(find_function(self.bot_tree, "file_keyboard"))
+        self.assertIn("State.Running", keyboard)
+        self.assertIn("if is_running", keyboard)
+        self.assertIn("start:", keyboard)
+        self.assertIn("stop:", keyboard)
+        self.assertEqual(self.bot_source.count('"--restart", "unless-stopped"'), 1)
+        self.assertIn('"--restart", "unless-stopped"', self.admin_source)
+
+    def test_admin_manual_install_menu_can_select_any_users_project(self):
+        menu = ast.unparse(find_function(self.admin_tree, "manual_install_menu"))
+        self.assertIn("admin_view = is_admin", menu)
+        self.assertIn("FROM files ORDER BY created_at DESC LIMIT 100", menu)
+        self.assertIn("WHERE user_id=?", menu)
+        self.assertIn("owner_suffix", menu)
+
+    def test_pending_zip_archive_is_retained_for_owner_review(self):
+        pending_schema = find_function(self.admin_tree, "show_pending")
+        show_pending = ast.unparse(pending_schema)
+        self.assertIn("source_archive_path", show_pending)
+        self.assertIn("send_document", show_pending)
+        self.assertIn("pending_zips", show_pending)
+        self.assertIn("source_archive_path", self.bot_source)
+        self.assertIn("PENDING_ZIPS_DIR", self.bot_source)
+
+    def test_abandoned_upload_wizards_clean_project_and_pending_zip(self):
+        cleanup = find_function(self.bot_tree, "cleanup_expired_upload_wizards")
+        source = ast.unparse(cleanup)
+        self.assertIn("datetime('now','-30 minutes')", source)
+        self.assertIn("source_archive_path", source)
+        self.assertIn("PENDING_ZIPS_DIR", source)
+        upload = find_function(self.bot_tree, "upload")
+        self.assertIn("cleanup_expired_upload_wizards", ast.unparse(upload))
+
+    def test_menu_broadcast_accepts_a_message_without_replying_to_one(self):
+        dispatch = find_function(self.admin_tree, "reply_menu_dispatch")
+        actions = next(
+            node.value
+            for node in dispatch.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "actions" for target in node.targets)
+        )
+        mapping = {
+            key.value: value.id
+            for key, value in zip(actions.keys, actions.values)
+            if isinstance(key, ast.Constant) and isinstance(value, ast.Name)
+        }
+        self.assertEqual(mapping.get("📢 Broadcast"), "broadcast_menu")
+        prepare = find_function(self.admin_tree, "prepare_menu_broadcast")
+        self.assertIn("pending_broadcasts", ast.unparse(prepare))
+        self.assertIn("register_next_step_handler", ast.unparse(find_function(self.admin_tree, "broadcast_menu")))
 
 
 if __name__ == "__main__":

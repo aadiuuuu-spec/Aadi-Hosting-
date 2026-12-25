@@ -30,6 +30,7 @@ OWNER_USERNAME = "@Chocopie_paglu"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data")).resolve()
 UPLOAD_DIR = DATA_DIR / "uploads"
 PROJECT_DATA_DIR = DATA_DIR / "project_data"
+PENDING_ZIPS_DIR = DATA_DIR / "pending_zips"
 PROJECT_QUOTA_HELPER = "/usr/local/sbin/aadi-host-project-quota"
 DB_PATH = DATA_DIR / "hosting.db"
 MAX_UPLOAD_BYTES = 20_000_000
@@ -44,6 +45,7 @@ if HOSTING_NETWORK == "host":
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 PROJECT_DATA_DIR.mkdir(parents=True, exist_ok=True)
+PENDING_ZIPS_DIR.mkdir(parents=True, exist_ok=True)
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=True, num_threads=8)
 _IMAGE_LOCKS = {}
 _IMAGE_LOCKS_GUARD = threading.Lock()
@@ -89,6 +91,8 @@ def init_db():
             conn.execute("ALTER TABLE pending_uploads ADD COLUMN project_name TEXT")
         if "source_filename" not in pending_columns:
             conn.execute("ALTER TABLE pending_uploads ADD COLUMN source_filename TEXT")
+        if "source_archive_path" not in pending_columns:
+            conn.execute("ALTER TABLE pending_uploads ADD COLUMN source_archive_path TEXT")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS upload_wizards (
                 id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
@@ -99,6 +103,8 @@ def init_db():
         wizard_columns = {row[1] for row in conn.execute("PRAGMA table_info(upload_wizards)")}
         if wizard_columns and "project_name" not in wizard_columns:
             conn.execute("ALTER TABLE upload_wizards ADD COLUMN project_name TEXT")
+        if wizard_columns and "source_archive_path" not in wizard_columns:
+            conn.execute("ALTER TABLE upload_wizards ADD COLUMN source_archive_path TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_user_created ON files(user_id, created_at DESC)")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -243,7 +249,7 @@ def main_menu_keyboard(user_id):
             types.KeyboardButton("🟢 Run All Code"),
         )
         kb.row(types.KeyboardButton("👥 User Management"), types.KeyboardButton("📋 Pending Files"))
-        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("🛠️ Manual Install"))
+        kb.row(types.KeyboardButton("👑 Admin Panel"), types.KeyboardButton("📦 Manual Install"))
         kb.row(types.KeyboardButton("📢 Channel Add"), types.KeyboardButton("👤 My Info"))
     else:
         kb.row(types.KeyboardButton("📦 Manual Install"), types.KeyboardButton("👤 My Info"))
@@ -255,17 +261,33 @@ bot._aadi_host_main_menu_keyboard = main_menu_keyboard
 
 
 def file_keyboard(file_id):
+    """Render only the controls that make sense for the container's current state."""
     kb = types.InlineKeyboardMarkup()
-    kb.row(
-        types.InlineKeyboardButton("▶ Start", callback_data=f"start:{file_id}"),
-        types.InlineKeyboardButton("■ Stop", callback_data=f"stop:{file_id}"),
-    )
-    kb.row(
-        types.InlineKeyboardButton("↻ Restart", callback_data=f"restart:{file_id}"),
-        types.InlineKeyboardButton("📄 Logs", callback_data=f"logs:{file_id}"),
-    )
-    kb.row(types.InlineKeyboardButton("⚙ Main file", callback_data=f"mainfile:{file_id}"))
-    kb.add(types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"))
+    try:
+        state = run_docker(
+            ["inspect", "-f", "{{.State.Running}}", f"aadi-host-{file_id}"],
+            timeout=5,
+        )
+        is_running = state.returncode == 0 and state.stdout.strip().lower() == "true"
+    except Exception:
+        is_running = False
+
+    if is_running:
+        kb.row(
+            types.InlineKeyboardButton("🔴 Stop", callback_data=f"stop:{file_id}"),
+            types.InlineKeyboardButton("🔄 Restart", callback_data=f"restart:{file_id}"),
+        )
+        kb.row(
+            types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
+            types.InlineKeyboardButton("📜 Logs", callback_data=f"logs:{file_id}"),
+        )
+    else:
+        kb.row(
+            types.InlineKeyboardButton("🟢 Start", callback_data=f"start:{file_id}"),
+            types.InlineKeyboardButton("🗑 Delete", callback_data=f"delete:{file_id}"),
+        )
+        kb.row(types.InlineKeyboardButton("📜 View Logs", callback_data=f"logs:{file_id}"))
+    kb.row(types.InlineKeyboardButton("✏️ Change Main File", callback_data=f"mainfile:{file_id}"))
     return kb
 
 # Register administrative handlers before the catch-all project callback handler.
@@ -304,7 +326,7 @@ def start(message):
                 if expiry > now:
                     rank = "💎 Premium"
                     days_left = max(1, (expiry - now).days)
-                    expiry_info = f"\\n⏳ Subscription: <b>{days_left} days left</b>"
+                    expiry_info = f"\n⏳ Subscription: <b>{days_left} days left</b>"
             except (TypeError, ValueError):
                 pass
 
@@ -401,6 +423,30 @@ def upload_file_prompt(message):
     bot.reply_to(message, "📤 Send your .py, .js, or validated .zip project as a Telegram document. Every upload is reviewed by the owner before it can run.")
 
 
+def cleanup_expired_upload_wizards():
+    """Remove abandoned upload drafts and their original ZIP archives after 30 minutes."""
+    with db() as conn:
+        expired = conn.execute(
+            "SELECT id,path,source_archive_path FROM upload_wizards "
+            "WHERE created_at <= datetime('now','-30 minutes')"
+        ).fetchall()
+        conn.execute(
+            "DELETE FROM upload_wizards WHERE created_at <= datetime('now','-30 minutes')"
+        )
+    for row in expired:
+        target = Path(row["path"]).resolve()
+        if UPLOAD_DIR.resolve() in target.parents and target.is_file():
+            root = project_root_for(target)
+            if root != UPLOAD_DIR.resolve():
+                shutil.rmtree(root, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+        archive = Path(row["source_archive_path"]).resolve() if row["source_archive_path"] else None
+        if archive and PENDING_ZIPS_DIR.resolve() in archive.parents:
+            archive.unlink(missing_ok=True)
+    return len(expired)
+
+
 @bot.message_handler(func=lambda message: bool(message.text) and message.text.strip() in {"📤 Upload File", "📂 Check Files", "🆘 Help"})
 def main_menu_action(message):
     """Route the core reply-keyboard actions to their canonical handlers."""
@@ -439,6 +485,7 @@ def upload(message):
         bot.reply_to(message, "⛔ Your account is restricted. Contact the owner.")
         return
 
+    cleanup_expired_upload_wizards()
     with db() as conn:
         approved = conn.execute("SELECT COUNT(*) FROM files WHERE user_id=?", (user_id,)).fetchone()[0]
         pending = conn.execute("SELECT COUNT(*) FROM pending_uploads WHERE user_id=?", (user_id,)).fetchone()[0]
@@ -452,6 +499,7 @@ def upload(message):
 
     request_id = uuid.uuid4().hex[:12]
     project_dir = None
+    source_archive_path = None
     try:
         info = bot.get_file(doc.file_id)
         data = bot.download_file(info.file_path)
@@ -461,6 +509,8 @@ def upload(message):
             target, language = extract_zip_project(data, request_id, allow_ambiguous=True)
             project_dir = project_root_for(target)
             candidates = entrypoint_candidates(project_dir)
+            source_archive_path = PENDING_ZIPS_DIR / f"{request_id}.zip"
+            source_archive_path.write_bytes(data)
         else:
             project_dir = (UPLOAD_DIR / request_id).resolve()
             if UPLOAD_DIR not in project_dir.parents:
@@ -475,8 +525,9 @@ def upload(message):
         with db() as conn:
             conn.execute("INSERT OR IGNORE INTO user_controls(user_id) VALUES (?)", (user_id,))
             conn.execute(
-                "INSERT INTO upload_wizards(id,user_id,chat_id,filename,path,language,candidates) VALUES(?,?,?,?,?,?,?)",
-                (request_id, user_id, message.chat.id, source_filename, str(target), language, json.dumps(candidates)),
+                "INSERT INTO upload_wizards(id,user_id,chat_id,filename,path,language,candidates,source_archive_path) VALUES(?,?,?,?,?,?,?,?)",
+                (request_id, user_id, message.chat.id, source_filename, str(target), language, json.dumps(candidates),
+                 str(source_archive_path) if source_archive_path else None),
             )
         prompt = bot.reply_to(
             message,
@@ -488,6 +539,8 @@ def upload(message):
     except Exception as exc:
         if project_dir and project_dir != UPLOAD_DIR:
             shutil.rmtree(project_dir, ignore_errors=True)
+        if source_archive_path:
+            source_archive_path.unlink(missing_ok=True)
         with db() as conn:
             conn.execute("DELETE FROM upload_wizards WHERE id=?", (request_id,))
         bot.reply_to(message, f"Upload failed: <code>{html.escape(str(exc)[:250])}</code>")
@@ -504,6 +557,9 @@ def _cancel_upload_wizard(request_id, user_id, chat_id):
         root = project_root_for(row["path"])
         if root != UPLOAD_DIR and UPLOAD_DIR in root.parents:
             shutil.rmtree(root, ignore_errors=True)
+        archive = Path(row["source_archive_path"]).resolve() if row["source_archive_path"] else None
+        if archive and PENDING_ZIPS_DIR.resolve() in archive.parents:
+            archive.unlink(missing_ok=True)
         with db() as conn:
             conn.execute("DELETE FROM upload_wizards WHERE id=? AND user_id=?", (request_id, user_id))
     bot.send_message(chat_id, "✖ Upload cancelled.")
@@ -592,9 +648,10 @@ def _finish_upload_wizard(message, request_id, project_name, selected, target=No
         language = "python" if target.suffix.lower() == ".py" else "javascript"
     with db() as conn:
         conn.execute(
-            "INSERT INTO pending_uploads(id,user_id,chat_id,filename,path,language,project_name,source_filename) "
-            "VALUES(?,?,?,?,?,?,?,?)",
-            (request_id, user_id, state["chat_id"], project_name, str(target), language, project_name, state["filename"]),
+            "INSERT INTO pending_uploads(id,user_id,chat_id,filename,path,language,project_name,source_filename,source_archive_path) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (request_id, user_id, state["chat_id"], project_name, str(target), language, project_name,
+             state["filename"], state["source_archive_path"]),
         )
         conn.execute("DELETE FROM upload_wizards WHERE id=?", (request_id,))
     review = types.InlineKeyboardMarkup()
@@ -754,7 +811,7 @@ def manage_file(call):
             persistent_data = project_data_dir(file_id)
             mount_args += ["-v", f"{persistent_data}:/data:rw"]
             args = [
-                "run", "-d", "--name", container_name,
+                "run", "-d", "--name", container_name, "--restart", "unless-stopped",
                 "--network", HOSTING_NETWORK,
                 "--memory", "192m", "--memory-swap", "192m",
                 "--cpus", "0.50", "--pids-limit", "48",
@@ -775,15 +832,38 @@ def manage_file(call):
                 call.message.chat.id,
                 progress.message_id,
             )
+            try:
+                bot.edit_message_reply_markup(
+                    call.message.chat.id, call.message.message_id,
+                    reply_markup=file_keyboard(file_id),
+                )
+            except Exception:
+                pass
         elif action == "stop":
             result = run_docker(["rm", "-f", container_name])
             if result.returncode not in (0, 1):
                 raise RuntimeError(result.stderr[-500:])
+            with db() as conn:
+                conn.execute("UPDATE files SET container_id=NULL WHERE id=?", (file_id,))
             bot.send_message(call.message.chat.id, "■ Container stopped.")
+            try:
+                bot.edit_message_reply_markup(
+                    call.message.chat.id, call.message.message_id,
+                    reply_markup=file_keyboard(file_id),
+                )
+            except Exception:
+                pass
         elif action == "logs":
             result = run_docker(["logs", "--tail", "25", container_name])
             output = (result.stdout + result.stderr).strip() or "No logs available."
             bot.send_message(call.message.chat.id, f"<pre>{html.escape(output[-3500:])}</pre>")
+            try:
+                bot.edit_message_reply_markup(
+                    call.message.chat.id, call.message.message_id,
+                    reply_markup=file_keyboard(file_id),
+                )
+            except Exception:
+                pass
         elif action == "delete":
             run_docker(["rm", "-f", container_name])
             with db() as conn:
@@ -796,6 +876,10 @@ def manage_file(call):
             shutil.rmtree(DATA_DIR / "dependencies" / file_id, ignore_errors=True)
             shutil.rmtree(PROJECT_DATA_DIR / file_id, ignore_errors=True)
             bot.send_message(call.message.chat.id, "🗑 File deleted.")
+            try:
+                bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+            except Exception:
+                pass
         else:
             bot.send_message(call.message.chat.id, "Unknown action.")
     except Exception as exc:
