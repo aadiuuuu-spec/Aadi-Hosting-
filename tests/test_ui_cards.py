@@ -6,7 +6,7 @@ from ui_cards import card
 class CardLayoutTests(unittest.TestCase):
     def test_card_has_small_caps_heading_and_preserves_html_body(self):
         rendered = card("Project Details", "<b>Name:</b> demo &amp; test")
-        self.assertIn("<b>ᴘʀᴏᴊᴇᴄᴛ ᴅᴇᴛᴀɪʟs</b>", rendered)
+        self.assertIn("<b>ᴘʀᴏᴊᴇᴄᴛ ᴅᴇᴛᴀɪʟꜱ</b>", rendered)
         self.assertIn("<b>Name:</b> demo &amp; test", rendered)
         self.assertIn("╭─", rendered)
         self.assertIn("╰────────────────────", rendered)
