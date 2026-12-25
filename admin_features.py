@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 from telebot import types
 from ui_text import inline_button, restore_small_caps
+from ui_cards import card
 
 
 def parse_decision_callback(data, expected_action):
@@ -135,13 +136,13 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     @bot.message_handler(commands=["status", "ping"])
     def status(message):
         if message.text and message.text.split()[0].split("@")[0] == "/ping":
-            bot.reply_to(message, "🏓 Pong! Aadi X Host is online.")
+            bot.reply_to(message, card("Service Status", "🏓 Pong! Aadi X Host is online."))
             return
         with connect() as conn:
             users = conn.execute("SELECT COUNT(*) FROM user_controls").fetchone()[0]
             projects = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
-        bot.reply_to(message, f"🟢 <b>Bot online</b>\n👥 Users: {users}\n📁 Approved projects: {projects}\n🕓 Pending approvals: {pending}\n🔒 Locked: {'Yes' if locked() else 'No'}")
+        bot.reply_to(message, card("System Overview", f"🟢 <b>Bot online</b>\n👥 Users: {users}\n📁 Approved projects: {projects}\n🕓 Pending approvals: {pending}\n🔒 Locked: {'Yes' if locked() else 'No'}"))
 
     @bot.message_handler(commands=["botspeed"])
     def botspeed(message):
@@ -273,8 +274,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             banned = conn.execute("SELECT COUNT(*) FROM user_controls WHERE banned=1").fetchone()[0]
             admins = conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
         body = (
-            "👑 <b>Admin Panel</b>\n"
-            "────────────────────\n"
+
             f"👥 Users: <b>{users}</b>\n"
             f"📁 Projects: <b>{projects}</b>\n"
             f"🕓 Pending approvals: <b>{pending}</b>\n"
@@ -282,7 +282,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             f"🛡️ Admin accounts: <b>{admins}</b>\n\n"
             "<i>Manage who can access the hosting administration.</i>"
         )
-        bot.reply_to(message, body, reply_markup=admin_panel_keyboard())
+        bot.reply_to(message, card("Admin Panel", body), reply_markup=admin_panel_keyboard())
 
     def process_admin_id_prompt(message, action):
         if not is_owner(message.from_user.id):
