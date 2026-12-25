@@ -37,7 +37,7 @@ Do not deploy this workload on Vercel: persistent Docker workloads need a VPS or
    `source .venv/bin/activate`  
    `pip install -r requirements.txt`
 
-3. Copy `.env.example` to `.env` and fill in `BOT_TOKEN` and `ADMIN_ID`.
+3. Copy `.env.example` to `.env` and fill in `BOT_TOKEN` and `ADMIN_ID`. Set `SUPPORT_GROUP_ID` and `SUPPORT_GROUP_URL` to the required support group; the bot must be able to verify membership there. Add extra force-join channels with `/channeladd`.
 4. Export the variables (or load them with your process manager):
 
    `export BOT_TOKEN="your-token"`  
