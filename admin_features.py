@@ -332,7 +332,11 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
         if message_id is None:
             bot.send_message(chat_id, body, reply_markup=kb, disable_web_page_preview=True)
         else:
-            bot.edit_message_text(body, chat_id, message_id, reply_markup=kb, disable_web_page_preview=True)
+            try:
+                bot.edit_message_text(body, chat_id, message_id, reply_markup=kb, disable_web_page_preview=True)
+            except Exception as exc:
+                if "message is not modified" not in str(exc).lower():
+                    raise
 
     @bot.callback_query_handler(func=lambda c: bool(c.data) and (c.data.startswith("approval:") or c.data.startswith("depapproval:") or c.data.startswith("adm:") or c.data.startswith("broadcast:") or c.data.startswith("users:") or c.data.startswith("userpanel:") or c.data.startswith("user:") or c.data.startswith("userprojects:") or c.data.startswith("sub:") or c.data.startswith("channel:")))
     def admin_callbacks(call):
@@ -1412,7 +1416,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
     @bot.message_handler(func=lambda m: bool(m.text) and m.text.strip() in {
         "⚡ Bot Speed", "📊 Statistics", "📦 Manual Install", "👤 My Info",
         "📢 Updates Channel", "📞 Contact Owner", "💳 Subscriptions",
-        "📢 Broadcast", "🔒 Lock Bot", "🔓 Unlock Bot", "🟢 Running All Code",
+        "📢 Broadcast", "🔒 Lock Bot", "🔓 Unlock Bot", "🟢 Run All Code",
         "👥 User Management", "📋 Pending Files", "👑 Admin Panel",
         "📢 Channel Add", "📂 Check All Files",
     })
@@ -1426,7 +1430,7 @@ def register_admin_features(bot, db_path, admin_id, default_limit, file_keyboard
             "📢 Updates Channel": updates,
             "📞 Contact Owner": contact,
             "📢 Broadcast": broadcast,
-            "🟢 Running All Code": run_all_projects,
+            "🟢 Run All Code": run_all_projects,
             "👥 User Management": user_management,
             "📋 Pending Files": pending_cmd,
             "👑 Admin Panel": admin_panel,
