@@ -2,7 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from admin_features import membership_status_allows_access, parse_decision_callback, register_admin_features
+from admin_features import membership_status_allows_access, parse_decision_callback, register_admin_features, registered_user_count
+import sqlite3
 from types import SimpleNamespace
 
 
@@ -112,6 +113,21 @@ class AdminDecisionPayloadTests(unittest.TestCase):
 
 
 class MembershipPolicyTests(unittest.TestCase):
+    def test_registered_user_count_includes_legacy_and_pending_users(self):
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.executescript(
+                "CREATE TABLE user_controls(user_id INTEGER);"
+                "CREATE TABLE files(user_id INTEGER);"
+                "CREATE TABLE pending_uploads(user_id INTEGER);"
+                "INSERT INTO user_controls VALUES (1),(2);"
+                "INSERT INTO files VALUES (2),(3);"
+                "INSERT INTO pending_uploads VALUES (4);"
+            )
+            self.assertEqual(registered_user_count(conn), 4)
+        finally:
+            conn.close()
+
     def test_telegram_membership_states(self):
         for status in ("creator", "administrator", "member"):
             with self.subTest(status=status):
